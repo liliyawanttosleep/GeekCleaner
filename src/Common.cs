@@ -6,6 +6,12 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 
+[assembly: System.Reflection.AssemblyTitle("GeekCleaner")]
+[assembly: System.Reflection.AssemblyProduct("GeekCleaner")]
+[assembly: System.Reflection.AssemblyDescription("Windows uninstaller and disk cleaner")]
+[assembly: System.Reflection.AssemblyVersion("0.6.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("0.6.0.0")]
+
 namespace GeekCleaner
 {
     static class Native
@@ -101,10 +107,16 @@ namespace GeekCleaner
                 l.Add(d + "Users");
                 l.Add(d + "Windows");
                 l.Add(d + "ProgramData");
+                l.Add(d + Quarantine.FolderName);
             }
+            // 游戏平台、启动器和游戏库（Steam 根目录、steamapps、common 等）：2026-12-05 误删事故后加入
+            try { l.AddRange(Guard.LauncherRoots()); } catch { }
+            l.Add(Norm(BackupRoot));
             winDir = Norm(Environment.GetFolderPath(Environment.SpecialFolder.Windows));
             prot = l;
         }
+
+        public static void ResetProtection() { prot = null; Guard.Reset(); }
 
         public static List<string> FixedDrives()
         {

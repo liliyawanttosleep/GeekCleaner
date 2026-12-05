@@ -18,6 +18,9 @@ namespace GeekCleaner
         public string Hive, KeyPath, ValueName, FsPath, Detail = "";
         public bool Checked = true;
         public string Owner; // 批量卸载时，标明属于哪个程序
+        public long Size = -1;   // 文件/文件夹的大小
+        public string Warn = ""; // 需要特别注意的原因（这类项默认不勾选）
+        public AppEntry App;     // 属于哪个程序（用于删除前再次安全检查）
 
         public string HiveFull { get { return Hive == "HKLM" ? "HKEY_LOCAL_MACHINE" : "HKEY_CURRENT_USER"; } }
 
@@ -59,6 +62,9 @@ namespace GeekCleaner
         public long Freed;
         public int Done;
         public string BackupFile;
+        public long Quarantined;      // 移入隔离区的字节数
+        public int QuarantinedCount;
+        public string QuarantineName;
     }
 
     /// <summary>扫描一个程序在注册表、磁盘、服务、计划任务中的全部关联项。</summary>
@@ -91,6 +97,8 @@ namespace GeekCleaner
 
         readonly AppEntry app;
         readonly string inst;           // 可用于路径匹配的安装目录（已校验安全），否则为 null
+        readonly bool instSure;         // 安装目录是明确登记的（不是推断的）：只有这时才按路径匹配注册表值、服务、任务、快捷方式
+        public readonly List<string> Blocked = new List<string>(); // 被安全检查排除的位置
         readonly string publisher;
         readonly HashSet<string> terms = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
@@ -104,8 +112,10 @@ namespace GeekCleaner
         public LeftoverScanner(AppEntry a)
         {
             app = a;
-            if (a.InstallLocation != null && a.InstallLocation.Length >= 8 && Util.IsSafePath(a.InstallLocation))
+            if (a.InstallLocation != null && a.InstallLocation.Length >= 8 && Util.IsSafePath(a.InstallLocation) &&
+                Guard.CheckWholeDirQuiet(a.InstallLocation))
                 inst = a.InstallLocation;
+            instSure = inst != null && !a.LocationGuessed;
 
             string clean = CleanName(a.Name);
             AddTerm(clean);
@@ -221,7 +231,7 @@ namespace GeekCleaner
             try { subs = key.GetSubKeyNames(); } catch { return; }
 
             // 值：数据或名称中引用了安装目录
-            if (inst != null)
+            if (instSure)
             {
                 string[] names = null;
                 try { names = key.GetValueNames(); } catch { }
@@ -333,7 +343,7 @@ namespace GeekCleaner
                                 if (s == null) continue;
                                 string img = s.GetValue("ImagePath", null, RegistryValueOptions.DoNotExpandEnvironmentNames) as string;
                                 if (img == null) continue;
-                                if (inst != null && Util.ContainsPath(img, inst))
+                                if (instSure && Util.ContainsPath(img, inst))
                                     Add(new LeftoverItem { Kind = LeftKind.Service, FsPath = sub, Detail = img });
                             }
                         }
@@ -348,7 +358,7 @@ namespace GeekCleaner
 
         void ScanFirewall()
         {
-            if (inst == null) return;
+            if (!instSure) return;
             const string path = @"SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy\FirewallRules";
             try
             {
@@ -389,7 +399,7 @@ namespace GeekCleaner
                         try
                         {
                             bool hit = false;
-                            if (inst != null && new FileInfo(f).Length < 1024 * 1024)
+                            if (instSure && new FileInfo(f).Length < 1024 * 1024)
                                 hit = Util.ContainsPath(File.ReadAllText(f), inst);
                             if (hit)
                                 Add(new LeftoverItem { Kind = LeftKind.Task, FsPath = f.Substring(root.Length), Detail = "任务指向安装目录" });
@@ -406,13 +416,31 @@ namespace GeekCleaner
         void AddPath(string p, string detail)
         {
             p = Util.Norm(p);
-            if (p == null || !Util.IsSafePath(p)) return;
+            if (p == null) return;
+            if (!Util.IsSafePath(p)) { lock (Blocked) Blocked.Add(p + "  （系统或平台目录）"); return; }
             foreach (string d in addedDirs)
                 if (Util.IsUnder(p, d)) return;
             bool isDir = Directory.Exists(p);
             if (!isDir && !File.Exists(p)) return;
-            if (isDir) addedDirs.Add(p);
-            Add(new LeftoverItem { Kind = isDir ? LeftKind.Dir : LeftKind.File, FsPath = p, Detail = detail });
+            var it = new LeftoverItem { Kind = isDir ? LeftKind.Dir : LeftKind.File, FsPath = p, Detail = detail, App = app };
+            if (isDir)
+            {
+                string why;
+                int v = Guard.CheckWholeDir(p, app, out why);
+                if (v == 2) { lock (Blocked) Blocked.Add(p + "  （" + why + "）"); return; }
+                addedDirs.Add(p);
+                it.Size = Util.DirSize(p, ct);
+                bool isInst = inst != null && string.Equals(p, inst, StringComparison.OrdinalIgnoreCase);
+                if (isInst && app.LocationGuessed) it.Warn = "安装目录是推断的，请打开确认确实是这个程序的文件夹";
+                else if (!isInst && it.Size >= 20L << 30) it.Warn = "文件夹很大（" + Util.FormatSize(it.Size) + "），请确认里面没有你的其他数据";
+                else if (!isInst && it.Size >= 2L << 30 && !Guard.NameLike(p, app)) it.Warn = "文件夹名与程序名不太相符，且超过 2 GB";
+            }
+            else
+            {
+                try { it.Size = new FileInfo(p).Length; } catch { }
+            }
+            if (it.Warn.Length > 0) it.Checked = false;
+            Add(it);
         }
 
         void ScanDirRoot(string root, string label)
@@ -473,7 +501,7 @@ namespace GeekCleaner
             };
             ScanDirRoot(lnkRoots[0], "开始菜单文件夹");
             ScanDirRoot(lnkRoots[1], "开始菜单文件夹");
-            if (inst == null) return;
+            if (!instSure) return;
             Encoding latin = Encoding.GetEncoding(28591);
             foreach (string r in lnkRoots)
             {
@@ -600,6 +628,7 @@ namespace GeekCleaner
             foreach (var it in sel.Where(i => i.Kind == LeftKind.Dir))
                 Util.KillProcessesUnder(it.FsPath);
 
+            var q = Quarantine.Begin(appName);
             var order = new[] { LeftKind.Service, LeftKind.Task, LeftKind.RegValue, LeftKind.RegKey, LeftKind.File, LeftKind.Dir };
             foreach (LeftKind kind in order)
             {
@@ -644,6 +673,16 @@ namespace GeekCleaner
                                 break;
                             default:
                                 if (!Util.IsSafePath(it.FsPath)) { r.Failed.Add(it.FsPath + "  （受保护的路径，已跳过）"); break; }
+                                if (it.Kind == LeftKind.Dir)
+                                {
+                                    // 删除前再检查一次：平台目录、装着别的程序的目录一律不动
+                                    string why;
+                                    if (Guard.CheckWholeDir(it.FsPath, it.App, out why) == 2) { r.Failed.Add(it.FsPath + "  （" + why + "，已跳过）"); break; }
+                                }
+                                long sz = it.Size >= 0 ? it.Size : (it.Kind == LeftKind.Dir ? Util.DirSize(it.FsPath, CancellationToken.None) : 0);
+                                // 先移入隔离区（同盘改名，可恢复）；移不动（被占用）的小项目才直接删除
+                                if (q.Move(it.FsPath, sz)) { r.Done++; break; }
+                                if (sz > (2L << 30)) { r.Failed.Add(it.FsPath + "  （无法移入隔离区，体积较大，为安全起见未删除）"); break; }
                                 int before = r.Failed.Count;
                                 r.Freed += Util.DeleteTree(it.FsPath, r.Failed, true);
                                 if (r.Failed.Count == before) r.Done++;
@@ -656,6 +695,9 @@ namespace GeekCleaner
                     }
                 }
             }
+            q.Finish(r.BackupFile);
+            r.Quarantined = q.Moved;
+            r.QuarantinedCount = q.Count;
             return r;
         }
     }

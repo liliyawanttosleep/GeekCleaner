@@ -10,14 +10,18 @@ Single `.exe`, no installer, no dependencies beyond the .NET Framework 4.x that 
 
 ## Features
 
-- **Applications** — lists programs from the registry (64-bit, 32-bit, per-user), unregistered/portable program folders on all fixed drives, and Microsoft Store apps. Search, filter by type, sort by any column.
-- **Uninstall + leftover cleanup** — runs the program's own uninstaller, then scans the registry (`HKCU\Software`, `HKLM\SOFTWARE` including `WOW6432Node` and `Classes`), services, firewall rules, scheduled tasks, app-data folders and shortcuts. Everything found is listed for review before anything is deleted. Registry items are backed up to a `.reg` file first.
-- **Force delete** — same scan without running the uninstaller, for broken or portable programs.
-- **Batch mode** — select several programs with Ctrl/Shift and process them in one pass.
-- **Usage-based advice** — reads Windows launch records to show when each program was last used, and flags large programs that have not been started for months.
-- **Junk cleanup** — scans chosen drives for temp files, caches, crash dumps, update leftovers, the recycle bin and more. Each item is scored on importance, idle time and size, and placed in one of four priority levels. One-click selection by level.
-- **Disk analysis** — donut chart of space by file type, folder sizes (two levels), file-age distribution, largest files, and extension ranking. Read-only.
+- **Applications** — lists programs from the registry (64-bit, 32-bit, per-user), unregistered/portable program folders on all fixed drives, and Microsoft Store apps. Each program shows its **main function, developer, size, install date, last used date and importance level** (core / important / normal / removable); a detail card explains the reasoning and gives advice. Search, filter by type (including games and removable), sort by any column.
+- **Uninstall + leftover cleanup** — runs the program's own uninstaller, then scans the registry, services, firewall rules, scheduled tasks, app-data folders and shortcuts. Everything found is listed for review first.
+- **No collateral damage** — Steam and other game-platform libraries, system folders and folders holding other programs are protected and never treated as leftovers; when the install location is not trustworthy, nothing is matched by path; large folders start unticked and need confirmation.
+- **Quarantine** — removed files and folders are first moved to a quarantine on the same disk and can be restored with one click for 7 days (together with the registry backup), then purged automatically. Registry items are backed up to a `.reg` file before deletion.
+- **Force delete / batch mode** — scan and clean without a working uninstaller; select several programs with Ctrl/Shift.
+- **Junk cleanup** — judged by type, location, idle time and size: files inside programs, games and code projects are protected, every item states why it is listed, four priority levels with one-click selection.
+- **Disk analysis** — analyse several drives at once: donut chart by file type, folder sizes, file-age distribution, largest files, extension ranking, plus graded cleanup suggestions you can act on with a double-click.
 - **Updates** — hands off to `winget` for upgrading a program or listing all available upgrades.
+
+## Download
+
+Get `GeekCleaner.exe` from [Releases](https://github.com/liliyawanttosleep/GeekCleaner/releases/latest) and run it (it asks for administrator rights).
 
 ## Build
 
@@ -33,7 +37,9 @@ The program requests administrator rights on start (it needs them to read and de
 
 ## Safety
 
-This tool permanently deletes files and registry keys. Deleted files do not go to the recycle bin. Registry deletions are backed up under `Backups\`; file deletions are not. Review every list before confirming.
+This tool deletes files and registry keys. Files and folders are first moved to a quarantine (`X:\GeekCleaner.Quarantine\`) and can be restored from the app for 7 days; registry deletions are backed up under `Backups\`. Review every list before confirming.
+
+Versions 0.5 and earlier have a serious bug: uninstalling a Steam game whose files were already gone could delete the entire Steam folder (with all games) as "leftovers". **Please upgrade to 0.6 or later**; see the [development log](docs/DEVLOG.en.md).
 
 ## For contributors and AI agents
 

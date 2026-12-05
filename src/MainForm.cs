@@ -20,6 +20,7 @@ namespace GeekCleaner
         {
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
+            if (args.Length == 2 && args[0] == "--selftest") { Environment.ExitCode = SelfTest.Run(args[1]); return; }
             Force.EnablePrivileges();   // 激活取得所有权/还原等特权，才能清除顽固文件与注册表项
             Theme.Init();
             var f = new MainForm();
@@ -44,6 +45,7 @@ namespace GeekCleaner
 
         // 程序页
         readonly DarkList lv = new DarkList();
+        readonly AppDetail detail = new AppDetail();
         SearchBox search;
         readonly Label appsSub = new Label();
         readonly List<Chip> kindChips = new List<Chip>();
@@ -67,6 +69,7 @@ namespace GeekCleaner
         readonly List<Chip> diskDrives = new List<Chip>(), diskModes = new List<Chip>();
         DiskStats disk;
         int diskMode;
+        List<Suggestion> suggestions = new List<Suggestion>();
 
         static int S(int v) { return Theme.S(v); }
 
@@ -120,7 +123,12 @@ namespace GeekCleaner
             Controls.Add(content);
             Controls.Add(statusPanel);
             Controls.Add(side);
-            Shown += delegate { LoadApps(); if (ShotDir != null) RunShots(); };
+            Shown += delegate
+            {
+                LoadApps();
+                if (ShotDir != null) RunShots();
+                else Task.Run(() => { try { Quarantine.PurgeExpired(); } catch { } }); // 隔离区里超过保留期的内容
+            };
         }
 
         void ShowPage(int i)
@@ -194,7 +202,7 @@ namespace GeekCleaner
         {
             pageApps.Dock = DockStyle.Fill;
             pageApps.BackColor = Theme.Bg;
-            var head = new Panel { Dock = DockStyle.Top, Height = S(134), BackColor = Theme.Bg, Width = S(1000) };
+            var head = new Panel { Dock = DockStyle.Top, Height = S(170), BackColor = Theme.Bg, Width = S(1000) };
             head.Controls.Add(Lbl("应用程序", Theme.Title, Theme.Text, S(24), S(18)));
             appsSub.ForeColor = Theme.Sub;
             appsSub.BackColor = Theme.Bg;
@@ -209,10 +217,11 @@ namespace GeekCleaner
                 Process.Start("explorer.exe", "\"" + Util.BackupRoot + "\"");
             }, "打开注册表备份文件夹");
             var bRefresh = Action("", "", 3, delegate { LoadApps(); }, "重新检索程序列表");
-            search = new SearchBox("搜索名称或发布者");
+            search = new SearchBox("搜索名称、功能或开发公司");
             search.Box.TextChanged += delegate { FillList(); };
             int x = head.Width - S(20), y = S(22);
-            foreach (Control c in new Control[] { bBackup, bRefresh, search })
+            var bQuar = Action("隔离区", null, 0, delegate { ShowQuarantine(); }, "查看、恢复或永久删除移入隔离区的残留和文件");
+            foreach (Control c in new Control[] { bBackup, bRefresh, bQuar, search })
             {
                 x -= c.Width;
                 c.Location = new Point(x, y);
@@ -237,17 +246,18 @@ namespace GeekCleaner
                 x += b.Width + S(8);
             }
 
-            string[] kinds = { "全部", "桌面程序", "便携/未注册", "商店应用", "建议卸载" };
-            x = head.Width - S(20);
-            for (int i = kinds.Length - 1; i >= 0; i--)
+            string[] kinds = { "全部", "桌面程序", "便携/未注册", "商店应用", "游戏", "可清理" };
+            var fl = Lbl("筛选", Theme.Ui, Theme.Sub, S(28), S(134) + S(5));
+            head.Controls.Add(fl);
+            x = S(28) + fl.PreferredWidth + S(10);
+            for (int i = 0; i < kinds.Length; i++)
             {
                 var c = new Chip(kinds[i]);
                 c.Radio = true;
                 c.Checked = i == 0;
                 c.Tag = i;
-                x -= c.Width;
-                c.Location = new Point(x, y + S(3));
-                c.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+                c.Location = new Point(x, S(134));
+                x += c.Width + S(6);
                 c.Changed += delegate(object o, EventArgs e)
                 {
                     kindFilter = (int)((Chip)o).Tag;
@@ -261,13 +271,13 @@ namespace GeekCleaner
 
             lv.Dock = DockStyle.Fill;
             lv.MultiSelect = true;
-            lv.Columns.Add("名称", S(320));
-            lv.Columns.Add("版本", S(116));
-            lv.Columns.Add("发布者", S(160));
-            lv.Columns.Add("大小", S(88), HorizontalAlignment.Right);
-            lv.Columns.Add("上次使用", S(96), HorizontalAlignment.Right);
-            lv.Columns.Add("类型", S(108));
-            lv.Columns.Add("建议", S(104));
+            lv.Columns.Add("名称", S(260));
+            lv.Columns.Add("主要功能", S(250));
+            lv.Columns.Add("开发公司", S(150));
+            lv.Columns.Add("大小", S(84), HorizontalAlignment.Right);
+            lv.Columns.Add("安装时间", S(96), HorizontalAlignment.Right);
+            lv.Columns.Add("上次使用", S(88), HorizontalAlignment.Right);
+            lv.Columns.Add("重要级别", S(100));
             lv.FillColumn = 0;
             lv.SortColumn = 0;
             lv.EmptyText = "没有匹配的程序";
@@ -279,31 +289,12 @@ namespace GeekCleaner
             lv.PillColor = (li, col) =>
             {
                 var a = (AppEntry)li.Tag;
-                if (col == 5)
-                {
-                    switch (a.Kind)
-                    {
-                        case AppKind.Portable: return Theme.Warn;
-                        case AppKind.Store: return Theme.Violet;
-                        case AppKind.User: return Theme.Accent;
-                        default: return Theme.Accent2;
-                    }
-                }
-                if (col == 6)
-                {
-                    switch (a.Advice)
-                    {
-                        case 1: return Theme.Danger;
-                        case 2: return Theme.Warn;
-                        case 3: return Theme.Accent;
-                        case 4: return Theme.Sub;
-                    }
-                }
+                if (col == 6) return AppDetail.LevelColors[Math.Max(0, Math.Min(3, a.Importance))];
                 return Color.Empty;
             };
             lv.ColumnClick += delegate(object o, ColumnClickEventArgs e)
             {
-                if (sortCol == e.Column) sortAsc = !sortAsc; else { sortCol = e.Column; sortAsc = e.Column != 3; }
+                if (sortCol == e.Column) sortAsc = !sortAsc; else { sortCol = e.Column; sortAsc = !(e.Column == 3 || e.Column == 4 || e.Column == 5); }
                 lv.SortColumn = sortCol;
                 lv.SortAsc = sortAsc;
                 SortApps();
@@ -312,15 +303,17 @@ namespace GeekCleaner
             lv.DoubleClick += delegate { if (!isBusy) DoUninstall(false); };
             lv.SelectedIndexChanged += delegate
             {
-                if (isBusy || lv.SelectedItems.Count == 0) return;
+                if (lv.SelectedItems.Count == 0) { detail.Show(null); return; }
                 if (lv.SelectedItems.Count > 1)
                 {
-                    long sum = 0;
-                    foreach (ListViewItem li in lv.SelectedItems) { long z = ((AppEntry)li.Tag).Size; if (z > 0) sum += z; }
-                    status.Text = "已选中 " + lv.SelectedItems.Count + " 个程序" + (sum > 0 ? "，合计约 " + Util.FormatSize(sum) : "") + "。点击「卸载并清理」或「强制删除」可批量处理（Ctrl / Shift 多选）。";
+                    var many = new List<AppEntry>();
+                    foreach (ListViewItem li in lv.SelectedItems) many.Add((AppEntry)li.Tag);
+                    detail.ShowMany(many);
                     return;
                 }
                 var a = (AppEntry)lv.SelectedItems[0].Tag;
+                detail.Show(a);
+                if (isBusy) return;
                 string t = a.Name;
                 if (a.InstallLocation != null) t += "   ·   " + a.InstallLocation + (a.LocationGuessed ? "（位置为推断）" : "");
                 if (a.IdleDays >= 0) t += "   ·   上次启动 " + a.LastUsed.ToString("yyyy-MM-dd") + "，共 " + a.RunCount + " 次";
@@ -349,7 +342,10 @@ namespace GeekCleaner
             lv.ContextMenuStrip = menu;
 
             var wrap = new Panel { Dock = DockStyle.Fill, Padding = new Padding(S(24), 0, S(14), S(6)), BackColor = Theme.Bg };
+            detail.Dock = DockStyle.Bottom;
+            detail.Height = S(186);
             wrap.Controls.Add(lv);
+            wrap.Controls.Add(detail);
             pageApps.Controls.Add(wrap);
             pageApps.Controls.Add(head);
         }
@@ -380,7 +376,8 @@ namespace GeekCleaner
             apps = list;
             SortApps();
             FillList();
-            SetBusy(false, "检索完成，共 " + apps.Count + " 个程序。按住 Ctrl / Shift 可多选后批量卸载；「建议」列综合了使用频率和占用大小。");
+            detail.Show(null);
+            SetBusy(false, "检索完成，共 " + apps.Count + " 个程序。正在后台补充图标、功能说明、大小和最近使用时间…  按住 Ctrl / Shift 可多选后批量卸载。");
             LoadDetails(g, list);
         }
 
@@ -389,12 +386,12 @@ namespace GeekCleaner
             Comparison<AppEntry> c;
             switch (sortCol)
             {
-                case 1: c = (a, b) => string.Compare(a.Version, b.Version, StringComparison.CurrentCultureIgnoreCase); break;
+                case 1: c = (a, b) => string.Compare(a.FunctionText, b.FunctionText, StringComparison.CurrentCultureIgnoreCase); break;
                 case 2: c = (a, b) => string.Compare(a.Publisher, b.Publisher, StringComparison.CurrentCultureIgnoreCase); break;
                 case 3: c = (a, b) => a.Size.CompareTo(b.Size); break;
-                case 4: c = (a, b) => a.LastUsed.CompareTo(b.LastUsed); break;
-                case 5: c = (a, b) => a.Kind.CompareTo(b.Kind); break;
-                case 6: c = (a, b) => (a.Advice == 0 ? 9 : a.Advice).CompareTo(b.Advice == 0 ? 9 : b.Advice); break;
+                case 4: c = (a, b) => string.CompareOrdinal(a.InstallDate, b.InstallDate); break;
+                case 5: c = (a, b) => a.LastUsed.CompareTo(b.LastUsed); break;
+                case 6: c = (a, b) => { int r = a.Importance.CompareTo(b.Importance); return r != 0 ? r : b.Size.CompareTo(a.Size); }; break;
                 default: c = (a, b) => string.Compare(a.Name, b.Name, StringComparison.CurrentCultureIgnoreCase); break;
             }
             if (sortAsc) apps.Sort(c); else apps.Sort((a, b) => c(b, a));
@@ -407,14 +404,15 @@ namespace GeekCleaner
                 case 1: return a.Kind != AppKind.Portable && a.Kind != AppKind.Store;
                 case 2: return a.Kind == AppKind.Portable;
                 case 3: return a.Kind == AppKind.Store;
-                case 4: return a.Advice == 1 || a.Advice == 2;
+                case 4: return a.Category == "游戏";
+                case 5: return a.Importance == 3;
                 default: return true;
             }
         }
 
         static string[] Row(AppEntry a)
         {
-            return new[] { a.Name, a.Version, a.Publisher, Util.FormatSize(a.Size), a.UsedText, a.KindText, a.AdviceText };
+            return new[] { a.Name, a.FunctionText, a.Publisher, Util.FormatSize(a.Size), a.InstallDate, a.UsedText, a.ImportanceText };
         }
 
         void FillList()
@@ -427,7 +425,8 @@ namespace GeekCleaner
             {
                 if (!KindOk(a)) continue;
                 if (q.Length > 0 && a.Name.IndexOf(q, StringComparison.CurrentCultureIgnoreCase) < 0 &&
-                    a.Publisher.IndexOf(q, StringComparison.CurrentCultureIgnoreCase) < 0) continue;
+                    a.Publisher.IndexOf(q, StringComparison.CurrentCultureIgnoreCase) < 0 &&
+                    a.FunctionText.IndexOf(q, StringComparison.CurrentCultureIgnoreCase) < 0) continue;
                 var li = new ListViewItem(Row(a));
                 li.Tag = a;
                 lv.Items.Add(li);
@@ -443,9 +442,11 @@ namespace GeekCleaner
             long total = 0, sug = 0;
             int nSug = 0;
             foreach (ListViewItem li in lv.Items) { long s = ((AppEntry)li.Tag).Size; if (s > 0) total += s; }
-            foreach (var a in apps) if (a.Advice == 1 || a.Advice == 2) { nSug++; if (a.Size > 0) sug += a.Size; }
+            int core = 0;
+            foreach (var a in apps) { if (a.Importance == 3) { nSug++; if (a.Size > 0) sug += a.Size; } if (a.Importance == 0) core++; }
             appsSub.Text = "共 " + apps.Count + " 个程序，当前显示 " + lv.Items.Count + " 个，合计约 " + Util.FormatSize(total) +
-                           (nSug > 0 ? "   ·   其中 " + nSug + " 个长期未使用" + (sug > 0 ? "，卸载可释放约 " + Util.FormatSize(sug) : "") : "");
+                           "   ·   核心勿删 " + core + " 个" +
+                           (nSug > 0 ? "   ·   可清理 " + nSug + " 个" + (sug > 0 ? "，卸载可释放约 " + Util.FormatSize(sug) : "") : "");
         }
 
         /// <summary>后台加载图标并计算缺失的大小。</summary>
@@ -454,14 +455,17 @@ namespace GeekCleaner
             Task.Run(delegate
             {
                 int n = 0;
+                var prefetch = AppScanner.ReadPrefetch();
                 foreach (var a in list)
                 {
                     if (g != gen || IsDisposed) return;
+                    try { AppScanner.Enrich(a, prefetch); } catch { a.DetailsLoaded = true; }
                     Bitmap bmp = null;
                     try
                     {
                         string p = a.DisplayIcon;
                         if (p != null) p = Util.Norm(Regex.Replace(p.Trim().Trim('"'), @",\s*-?\d+$", ""));
+                        if ((p == null || !File.Exists(p)) && a.MainExe != null) p = a.MainExe;
                         if ((p == null || !File.Exists(p)) && a.InstallLocation != null && a.Kind != AppKind.Store)
                         {
                             try { p = Directory.GetFiles(a.InstallLocation, "*.exe").FirstOrDefault(); } catch { p = null; }
@@ -471,8 +475,6 @@ namespace GeekCleaner
                     }
                     catch { }
                     long size = a.Size;
-                    if (size < 0 && a.InstallLocation != null && !a.LocationGuessed && a.Kind != AppKind.Store)
-                        size = Util.DirSize(a.InstallLocation, CancellationToken.None);
                     AppEntry app = a;
                     bool last = ++n == list.Count;
                     try
@@ -483,14 +485,20 @@ namespace GeekCleaner
                             app.Size = size;
                             if (bmp != null) app.IconImg = bmp;
                             AppScanner.Advise(app);
+                            Knowledge.Classify(app);
                             ListViewItem li;
                             if (itemMap.TryGetValue(app, out li) && li.ListView != null)
                             {
-                                li.SubItems[3].Text = Util.FormatSize(size);
-                                li.SubItems[6].Text = app.AdviceText;
+                                string[] row = Row(app);
+                                for (int k = 1; k < row.Length; k++) li.SubItems[k].Text = row[k];
                                 lv.Invalidate(li.Bounds);
                             }
-                            if (last) UpdateAppsSub();
+                            if (detail.Current == app) detail.Invalidate();
+                            if (last)
+                            {
+                                UpdateAppsSub();
+                                if (!isBusy) status.Text = "程序信息已补充完整。点表头可按功能、大小、安装时间、上次使用或重要级别排序；选中程序可在下方查看详细信息。";
+                            }
                         });
                     }
                     catch { return; }
@@ -627,6 +635,11 @@ namespace GeekCleaner
             else
                 msg = "将卸载" + who + "：\r\n\r\n1. 依次运行各程序自带的卸载程序\r\n2. 然后深度扫描注册表和磁盘上的全部残留\r\n3. 汇总列出残留，由你确认后彻底清除";
             if (many) msg += "\r\n\r\n" + NameList(all);
+            var core = all.Where(a => a.Importance == 0).ToList();
+            if (core.Count > 0)
+                msg += "\r\n\r\n⚠ 其中 " + core.Count + " 个是「核心·勿删」级别：\r\n" + NameList(core) + "\r\n" + core[0].ImportanceWhy + "。";
+            if (normal.Any(a => a.Launcher == "Steam"))
+                msg += "\r\n\r\nSteam 游戏的卸载由 Steam 完成；GeekCleaner 只清理该游戏自己的文件夹，不会动 Steam 和其他游戏。";
             if (MessageBox.Show(this, msg + "\r\n\r\n继续吗？", force ? "强制删除" : "卸载", MessageBoxButtons.YesNo, MessageBoxIcon.Question,
                     MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
 
@@ -681,6 +694,7 @@ namespace GeekCleaner
             // ---- 逐个深度扫描残留，汇总 ----
             SetBusy(true, "正在深度扫描注册表和磁盘残留…");
             var found = new List<LeftoverItem>();
+            var blocked = new List<string>();
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             try
             {
@@ -690,6 +704,7 @@ namespace GeekCleaner
                     var job = jobs[i];
                     string prefix = jobs.Count > 1 ? "(" + (i + 1) + "/" + jobs.Count + ") " + job.Item1.Name + " — " : "";
                     var part = await Task.Run(() => job.Item2.Scan(s => Report(prefix + s), tk));
+                    blocked.AddRange(job.Item2.Blocked);
                     foreach (var it in part)
                     {
                         if (!seen.Add(it.Display)) continue;
@@ -710,7 +725,7 @@ namespace GeekCleaner
                 LoadApps();
                 return;
             }
-            using (var f = new LeftoverForm(title, found))
+            using (var f = new LeftoverForm(title, found, blocked))
             {
                 if (f.ShowDialog(this) != DialogResult.OK) { LoadApps(); return; }
                 var sel = f.Selected;
@@ -718,7 +733,10 @@ namespace GeekCleaner
                 var r = await Task.Run(() => LeftoverScanner.Delete(sel, title, Report));
                 SetBusy(false, "清除完成。");
                 r.Failed.InsertRange(0, problems);
-                string text = "已清除 " + r.Done + " 个项目，释放磁盘空间 " + Util.FormatSize(r.Freed) + "。";
+                string text = "已清除 " + r.Done + " 个项目" + (r.Freed > 0 ? "，直接释放 " + Util.FormatSize(r.Freed) : "") + "。";
+                if (r.QuarantinedCount > 0)
+                    text += "\r\n\r\n" + r.QuarantinedCount + " 个文件 / 文件夹（" + Util.FormatSize(r.Quarantined) + "）已移入隔离区，" + Quarantine.RetainDays +
+                            " 天后自动永久删除；在此之前可在「隔离区」里一键恢复，或立即清空以释放空间。";
                 if (r.BackupFile != null) text += "\r\n\r\n注册表备份: " + r.BackupFile;
                 if (r.Failed.Count > 0)
                     text += "\r\n\r\n以下 " + r.Failed.Count + " 项未能立即处理:\r\n" + string.Join("\r\n", r.Failed.Take(15)) +
@@ -726,6 +744,12 @@ namespace GeekCleaner
                 MessageBox.Show(this, text, "清除结果", MessageBoxButtons.OK, r.Failed.Count > 0 ? MessageBoxIcon.Warning : MessageBoxIcon.Information);
             }
             LoadApps();
+        }
+
+        void ShowQuarantine()
+        {
+            using (var f = new QuarantineForm()) f.ShowDialog(this);
+            side.RefreshDrives();
         }
 
         // =====================================================================
@@ -740,7 +764,7 @@ namespace GeekCleaner
             pageJunk.BackColor = Theme.Bg;
             var head = new Panel { Dock = DockStyle.Top, Height = S(180), BackColor = Theme.Bg, Width = S(1000) };
             head.Controls.Add(Lbl("垃圾清理", Theme.Title, Theme.Text, S(24), S(18)));
-            head.Controls.Add(Lbl("每个文件都按「重要程度 + 闲置时间 + 占用大小」综合评分，分成四个清理优先级。扫描只会列出，删除什么由你决定。", Theme.Ui, Theme.Sub, S(28), S(58)));
+            head.Controls.Add(Lbl("按「类型 + 所在位置 + 闲置时间 + 大小」甄别评分，分四个优先级；程序、游戏和代码项目里的文件会被保护。扫描只列出，删什么由你决定。", Theme.Ui, Theme.Sub, S(28), S(58)));
 
             junkBig.Font = Theme.Big;
             junkBig.ForeColor = Theme.Accent;
@@ -752,7 +776,7 @@ namespace GeekCleaner
             junkSmall.ForeColor = Theme.Sub;
             junkSmall.BackColor = Theme.Bg;
             junkSmall.TextAlign = ContentAlignment.MiddleRight;
-            junkSmall.SetBounds(head.Width - S(480), S(92), S(460), S(24));
+            junkSmall.SetBounds(head.Width - S(340), S(92), S(320), S(24));
             junkSmall.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             junkSmall.Text = "尚未扫描";
             head.Controls.Add(junkBig);
@@ -763,6 +787,7 @@ namespace GeekCleaner
             bScan.Location = new Point(x, y);
             head.Controls.Add(bScan);
             x += bScan.Width + S(8);
+            var bQ = Action("隔离区", null, 0, delegate { ShowQuarantine(); }, "查看、恢复或永久删除移入隔离区的文件");
             var bClean = Action("清理选中项", "", 2, delegate { CleanJunk(); }, "一次性永久删除所有已勾选的垃圾文件");
             bClean.Location = new Point(x, y);
             head.Controls.Add(bClean);
@@ -798,6 +823,10 @@ namespace GeekCleaner
                 head.Controls.Add(b);
                 x += b.Width + S(6);
             }
+            x += S(10);
+            bQ.Location = new Point(x, y);
+            head.Controls.Add(bQ);
+            x += bQ.Width + S(6);
             adviceLbl.ForeColor = Theme.Sub;
             adviceLbl.BackColor = Theme.Bg;
             adviceLbl.AutoEllipsis = true;
@@ -812,7 +841,7 @@ namespace GeekCleaner
             catList.BackColor = Theme.Bg;
             catList.IntegralHeight = false;
             catList.Dock = DockStyle.Left;
-            catList.Width = S(380);
+            catList.Width = S(340);
             catList.DrawItem += DrawCat;
             catList.HandleCreated += delegate { Theme.DarkScroll(catList); };
             catList.SelectedIndexChanged += delegate { ShowCategory(catList.SelectedItem as JunkCategory); };
@@ -831,14 +860,15 @@ namespace GeekCleaner
             fileList.MultiSelect = true;
             fileList.Columns.Add("文件 / 文件夹（Ctrl / Shift 多选，空格批量勾选）", S(400));
             fileList.Columns.Add("清理建议", S(96));
-            fileList.Columns.Add("闲置", S(78), HorizontalAlignment.Right);
-            fileList.Columns.Add("大小", S(96), HorizontalAlignment.Right);
+            fileList.Columns.Add("甄别依据", S(210));
+            fileList.Columns.Add("闲置", S(64), HorizontalAlignment.Right);
+            fileList.Columns.Add("大小", S(84), HorizontalAlignment.Right);
             fileList.FillColumn = 0;
             fileList.EmptyText = "点击「开始扫描」，查找所选磁盘上可以清理的垃圾文件";
             fileList.RetrieveVirtualItem += delegate(object o, RetrieveVirtualItemEventArgs e)
             {
                 JunkItem it = (curCat != null && e.ItemIndex < curCat.Items.Count) ? curCat.Items[e.ItemIndex] : new JunkItem { FsPath = "" };
-                e.Item = new ListViewItem(new[] { it.FsPath, JunkItem.LevelNames[it.Level], it.IdleText, Util.FormatSize(it.Size) });
+                e.Item = new ListViewItem(new[] { it.FsPath, JunkItem.LevelNames[it.Level], it.Why, it.IdleText, Util.FormatSize(it.Size) });
                 e.Item.Tag = it;
             };
             fileList.PillColor = (li, col) => col == 1 ? LevelColors[((JunkItem)li.Tag).Level] : Color.Empty;
@@ -863,7 +893,7 @@ namespace GeekCleaner
                 if (n == 1)
                 {
                     var it = FirstJunkSel();
-                    if (it != null) status.Text = JunkItem.LevelNames[it.Level] + "   ·   " + it.CatName + "   ·   " + it.Reason + "   ·   " + it.FsPath;
+                    if (it != null) status.Text = JunkItem.LevelNames[it.Level] + "   ·   " + it.CatName + "   ·   " + (it.Why.Length > 0 ? it.Why + "   ·   " : "") + it.Reason + "   ·   " + it.FsPath;
                 }
                 else if (n > 1) status.Text = "已选中 " + n + " 行。按空格键，或右键选择「勾选所选项 / 取消勾选所选项」进行批量操作。";
             };
@@ -985,7 +1015,7 @@ namespace GeekCleaner
                     if (i.Checked) { n++; sel += i.Size; }
                 }
             junkBig.Text = total == 0 ? "—" : Util.FormatSize(sel);
-            junkSmall.Text = total == 0 ? "尚未扫描" : "已勾选 " + n + " 项可释放   ·   共发现 " + total + " 项 / " + Util.FormatSize(all);
+            junkSmall.Text = total == 0 ? "尚未扫描" : "已勾选 " + n + " 项  ·  共 " + total + " 项 / " + Util.FormatSize(all);
             if (total == 0) { adviceLbl.Text = ""; return; }
             var parts = new List<string>();
             for (int i = 0; i < 4; i++)
@@ -1044,9 +1074,12 @@ namespace GeekCleaner
             var names = junk.Where(c => c.Items.Any(i => i.Checked))
                             .Select(c => "  • " + c.Name + "（" + c.Items.Count(i => i.Checked) + " 项，" + Util.FormatSize(c.Items.Where(i => i.Checked).Sum(i => i.Size)) + "）");
             int risky = junk.Sum(c => c.Items.Count(i => i.Checked && i.Level == 3));
-            string msg = "即将永久删除以下垃圾文件，共 " + n + " 项，" + Util.FormatSize(size) + "：\r\n\r\n" + string.Join("\r\n", names) +
+            long qsize = junk.Sum(c => c.Items.Where(i => i.Checked && i.Risk >= 2 && !i.NoQuarantine).Sum(i => i.Size));
+            string msg = "即将清理以下文件，共 " + n + " 项，" + Util.FormatSize(size) + "：\r\n\r\n" + string.Join("\r\n", names) +
                          (risky > 0 ? "\r\n\r\n注意：其中有 " + risky + " 项属于「自行判断」级别，请确认你确实不再需要它们。" : "") +
-                         "\r\n\r\n删除后不经过回收站，无法恢复。确认清理吗？";
+                         (qsize > 0 ? "\r\n\r\n需要确认类的项目（" + Util.FormatSize(qsize) + "）会先移入隔离区，" + Quarantine.RetainDays + " 天内可恢复；其余的临时文件、缓存直接永久删除。"
+                                    : "\r\n\r\n这些都是临时文件和缓存，将直接永久删除。") +
+                         "\r\n\r\n确认清理吗？";
             if (MessageBox.Show(this, msg, "确认清理", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
 
             SetBusy(true, "正在清理…");
@@ -1058,7 +1091,8 @@ namespace GeekCleaner
             junk = junk.Where(c => c.Items.Count > 0).ToList();
             RebuildJunk();
             SetBusy(false, "清理完成，释放 " + Util.FormatSize(r.Freed) + "。");
-            string text = "清理完成！\r\n\r\n已删除 " + r.Deleted + " 项，释放磁盘空间 " + Util.FormatSize(r.Freed) + "。";
+            string text = "清理完成！\r\n\r\n已处理 " + r.Deleted + " 项，直接释放 " + Util.FormatSize(r.Freed) + "。";
+            if (r.Quarantined > 0) text += "\r\n另有 " + Util.FormatSize(r.Quarantined) + " 移入隔离区，" + Quarantine.RetainDays + " 天后自动释放（也可在「隔离区」立即清空）。";
             if (r.Failed.Count > 0)
                 text += "\r\n\r\n有 " + r.Failed.Count + " 个文件/文件夹正在被使用或受系统保护，已跳过（留在列表中）。";
             MessageBox.Show(this, text, "清理结果", MessageBoxButtons.OK, MessageBoxIcon.Information);
@@ -1079,14 +1113,18 @@ namespace GeekCleaner
             diskSub.AutoEllipsis = true;
             diskSub.SetBounds(S(28), S(56), head.Width - S(56), S(22));
             diskSub.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
-            diskSub.Text = "看清磁盘被什么占用：文件类型占比、各文件夹大小、文件新旧分布、最大的文件。分析过程只读，不会改动任何文件。";
+            diskSub.Text = "可同时选多个磁盘。看清磁盘被什么占用（文件类型、文件夹、新旧分布、大文件），分析完给出按安全程度排序的清理建议。分析过程只读。";
             head.Controls.Add(diskSub);
 
             int x = S(28), y = S(88);
+            var bTo = Action("前往清理", null, 0, delegate { GoCleanSafe(); }, "转到「垃圾清理」页，并勾选「放心清理」和「建议清理」两级的项目");
             var bGo = Action("开始分析", "", 1, delegate { AnalyzeDisk(); }, "遍历所选磁盘并统计（大磁盘可能需要一两分钟）");
             bGo.Location = new Point(x, y);
             head.Controls.Add(bGo);
-            x += bGo.Width + S(20);
+            x += bGo.Width + S(8);
+            bTo.Location = new Point(x, y);
+            head.Controls.Add(bTo);
+            x += bTo.Width + S(20);
             var dl = Lbl("选择磁盘", Theme.Ui, Theme.Sub, x, y + S(8));
             head.Controls.Add(dl);
             x += dl.PreferredWidth + S(10);
@@ -1094,23 +1132,22 @@ namespace GeekCleaner
             {
                 var c = new Chip(d.TrimEnd('\\'));
                 c.Tag = d;
-                c.Radio = true;
                 c.Checked = diskDrives.Count == 0;
                 c.Location = new Point(x, y + S(3));
-                c.Changed += delegate(object o, EventArgs e) { foreach (Chip k in diskDrives) if (k != o) k.Checked = false; };
                 x += c.Width + S(6);
                 diskDrives.Add(c);
                 head.Controls.Add(c);
             }
 
-            string[] modes = { "文件夹占用", "最大的文件", "文件类型排行" };
+            string[] modes = { "清理建议", "文件夹占用", "最大的文件", "文件类型排行" };
+            int[] modeIds = { 3, 0, 1, 2 };
             x = head.Width - S(20);
             for (int i = modes.Length - 1; i >= 0; i--)
             {
                 var c = new Chip(modes[i]);
                 c.Radio = true;
-                c.Checked = i == 0;
-                c.Tag = i;
+                c.Checked = modeIds[i] == 0;
+                c.Tag = modeIds[i];
                 x -= c.Width;
                 c.Location = new Point(x, y + S(3));
                 c.Anchor = AnchorStyles.Top | AnchorStyles.Right;
@@ -1131,13 +1168,19 @@ namespace GeekCleaner
             diskList.VirtualMode = true;
             diskList.EmptyText = "分析完成后，这里会列出占用空间最多的文件夹、文件和文件类型";
             diskList.RetrieveVirtualItem += DiskItem;
-            diskList.PillColor = (li, col) => li.Tag is int && ((diskMode == 1 && col == 3) || (diskMode == 2 && col == 1)) ? FileCats.Colors[(int)li.Tag] : Color.Empty;
+            diskList.PillColor = (li, col) =>
+            {
+                if (!(li.Tag is int)) return Color.Empty;
+                if (diskMode == 3) return col == 1 ? LevelColors[(int)li.Tag] : Color.Empty;
+                return (diskMode == 1 && col == 3) || (diskMode == 2 && col == 1) ? FileCats.Colors[(int)li.Tag] : Color.Empty;
+            };
             diskList.DoubleClick += delegate
             {
                 if (disk == null || diskList.SelectedIndices.Count == 0) return;
                 int i = diskList.SelectedIndices[0];
                 if (diskMode == 0 && i < disk.Folders.Count) Reveal(disk.Folders[i].Path);
                 else if (diskMode == 1 && i < disk.Big.Count) Reveal(disk.Big[i].Path);
+                else if (diskMode == 3 && i < suggestions.Count) ActOn(suggestions[i]);
             };
             diskList.SelectedIndexChanged += delegate
             {
@@ -1145,6 +1188,12 @@ namespace GeekCleaner
                 int i = diskList.SelectedIndices[0];
                 if (diskMode == 0 && i < disk.Folders.Count) status.Text = disk.Folders[i].Path + "   ·   双击在资源管理器中打开";
                 else if (diskMode == 1 && i < disk.Big.Count) status.Text = disk.Big[i].Path + "   ·   双击在资源管理器中定位";
+                else if (diskMode == 3 && i < suggestions.Count)
+                {
+                    var sg = suggestions[i];
+                    status.Text = sg.Title + "   ·   " + sg.Detail + (sg.ActionText.Length > 0 ? "   ·   " + sg.ActionText : "");
+                    tips.SetToolTip(diskList, sg.Detail);
+                }
             };
             ShowDiskMode(0);
 
@@ -1166,7 +1215,7 @@ namespace GeekCleaner
                 if (diskMode == 0 && i < disk.Folders.Count)
                 {
                     var f = disk.Folders[i];
-                    string rel = f.Path.Length > disk.Root.Length ? f.Path.Substring(disk.Root.Length) : f.Path;
+                    string rel = disk.Parts.Count <= 1 && f.Path.Length > disk.Root.Length ? f.Path.Substring(disk.Root.Length) : f.Path;
                     cells = new[] { (f.Depth >= 2 ? "      " : "") + rel, Util.FormatSize(f.Size), (100.0 * f.Size / Math.Max(1, disk.Used)).ToString("0.0") + "%", f.Files.ToString("N0") };
                 }
                 else if (diskMode == 1 && i < disk.Big.Count)
@@ -1174,6 +1223,12 @@ namespace GeekCleaner
                     var f = disk.Big[i];
                     cells = new[] { f.Path, Util.FormatSize(f.Size), f.Modified.ToString("yyyy-MM-dd"), FileCats.Names[f.Cat] };
                     tag = f.Cat;
+                }
+                else if (diskMode == 3 && i < suggestions.Count)
+                {
+                    var sg = suggestions[i];
+                    cells = new[] { sg.Title, Advisor.LevelNames[sg.Level], sg.Size > 0 ? Util.FormatSize(sg.Size) : "", sg.ActionText };
+                    tag = sg.Level;
                 }
                 else if (diskMode == 2 && i < disk.ExtList.Count)
                 {
@@ -1206,6 +1261,13 @@ namespace GeekCleaner
                 diskList.Columns.Add("修改时间", S(104), HorizontalAlignment.Right);
                 diskList.Columns.Add("类型", S(140));
             }
+            else if (mode == 3)
+            {
+                diskList.Columns.Add("清理建议（双击执行，选中后状态栏显示依据）", S(300));
+                diskList.Columns.Add("安全级别", S(110));
+                diskList.Columns.Add("可释放", S(100), HorizontalAlignment.Right);
+                diskList.Columns.Add("操作", S(140));
+            }
             else
             {
                 diskList.Columns.Add("扩展名", S(200));
@@ -1214,7 +1276,8 @@ namespace GeekCleaner
                 diskList.Columns.Add("文件数", S(96), HorizontalAlignment.Right);
             }
             diskList.FillColumn = 0;
-            int n = disk == null ? 0 : mode == 0 ? disk.Folders.Count : mode == 1 ? disk.Big.Count : disk.ExtList.Count;
+            int n = mode == 3 ? suggestions.Count : disk == null ? 0 : mode == 0 ? disk.Folders.Count : mode == 1 ? disk.Big.Count : disk.ExtList.Count;
+            diskList.EmptyText = mode == 3 && disk != null ? "没有需要清理的内容" : "分析完成后，这里会列出清理建议、占用空间最多的文件夹、文件和文件类型";
             try { diskList.VirtualListSize = n; } catch { }
             diskList.Fit();
             diskList.Invalidate();
@@ -1222,25 +1285,46 @@ namespace GeekCleaner
 
         async void AnalyzeDisk()
         {
-            Chip sel = diskDrives.FirstOrDefault(c => c.Checked);
-            if (sel == null) return;
-            string root = (string)sel.Tag;
-            SetBusy(true, "正在分析 " + root + " …");
+            var roots = diskDrives.Where(c => c.Checked).Select(c => (string)c.Tag).ToList();
+            if (roots.Count == 0) { MessageBox.Show(this, "请至少选择一个磁盘。", "提示"); return; }
+            SetBusy(true, "正在分析 " + string.Join(" ", roots) + " …");
             var sw = Stopwatch.StartNew();
             DiskStats st;
+            List<JunkCategory> found;
             try
             {
                 CancellationToken tk = cts.Token;
-                st = await Task.Run(() => DiskAnalyzer.Analyze(root, Report, tk));
+                var parts = new List<DiskStats>();
+                for (int i = 0; i < roots.Count; i++)
+                {
+                    string root = roots[i];
+                    string pre = roots.Count > 1 ? "(" + (i + 1) + "/" + roots.Count + ") " : "";
+                    parts.Add(await Task.Run(() => DiskAnalyzer.Analyze(root, s => Report(pre + s), tk)));
+                }
+                st = DiskStats.Combine(parts);
+                Report("正在甄别可以清理的文件…");
+                found = await Task.Run(() => new JunkScanner().Scan(roots, s => Report("甄别垃圾文件: " + s), tk));
             }
             catch (OperationCanceledException) { SetBusy(false, "已取消分析。"); return; }
             catch (Exception ex) { SetBusy(false, "分析出错: " + ex.Message); return; }
             disk = st;
             diskView.Stats = st;
-            ShowDiskMode(diskMode);
+            suggestions = Advisor.Build(st, found, apps);
+
+            // 垃圾清理页同步为这次的甄别结果，建议可以直接跳过去勾选清理
+            junk = found;
+            foreach (Chip c in driveChips) c.Checked = roots.Contains((string)c.Tag, StringComparer.OrdinalIgnoreCase);
+            curCat = null;
+            RebuildJunk();
+
+            foreach (Chip k in diskModes) k.Checked = (int)k.Tag == 3;
+            ShowDiskMode(3);
 
             // 生成几条具体结论
             var tips2 = new List<string>();
+            long safe = suggestions.Where(x => x.Level <= 1).Sum(x => x.Size);
+            long maybe = suggestions.Where(x => x.Level == 2).Sum(x => x.Size);
+            tips2.Add("放心 / 建议清理可释放约 " + Util.FormatSize(safe) + (maybe > 0 ? "，确认后还可释放约 " + Util.FormatSize(maybe) : ""));
             int top = Enumerable.Range(0, 12).OrderByDescending(i => st.CatSize[i]).First();
             if (st.CatSize[top] > 0)
                 tips2.Add("占用最多的是「" + FileCats.Names[top] + "」" + Util.FormatSize(st.CatSize[top]) + "（" + (100.0 * st.CatSize[top] / Math.Max(1, st.Used)).ToString("0") + "%）");
@@ -1248,10 +1332,60 @@ namespace GeekCleaner
             if (old > 0) tips2.Add("超过 1 年没改动的文件共 " + Util.FormatSize(old));
             var f1 = st.Folders.FirstOrDefault(f => f.Depth == 1);
             if (f1 != null) tips2.Add("最大的文件夹是 " + f1.Path + "（" + Util.FormatSize(f1.Size) + "）");
-            if (st.Big.Count > 0) tips2.Add("100 MB 以上的大文件有 " + st.Big.Count + (st.Big.Count >= 300 ? "+" : "") + " 个");
             diskSub.Text = string.Join("；", tips2) + "。";
             tips.SetToolTip(diskSub, diskSub.Text);
-            SetBusy(false, "分析完成，用时 " + (int)sw.Elapsed.TotalSeconds + " 秒，共 " + st.Files.ToString("N0") + " 个文件。右上角可切换：文件夹占用 / 最大的文件 / 文件类型排行。");
+            SetBusy(false, "分析完成，用时 " + (int)sw.Elapsed.TotalSeconds + " 秒，共 " + st.Files.ToString("N0") + " 个文件，" + suggestions.Count +
+                           " 条清理建议。双击建议可直接去处理；右上角可切换：文件夹占用 / 最大的文件 / 文件类型排行。");
+        }
+
+        /// <summary>执行一条清理建议。</summary>
+        void ActOn(Suggestion sg)
+        {
+            if (isBusy) return;
+            if (sg.Kind == 0)
+            {
+                var cat = sg.Ref as JunkCategory;
+                side.Selected = 1;
+                ShowPage(1);
+                if (cat == null) return;
+                if (sg.Level <= 1) foreach (var it in cat.Items) it.Checked = it.Risk <= 1;
+                for (int i = 0; i < catList.Items.Count; i++)
+                    if (catList.Items[i] == cat) { catList.SelectedIndex = i; break; }
+                JunkChanged();
+                status.Text = sg.Level <= 1 ? "已勾选「" + cat.Name + "」中可以放心删除的项目，检查后点击「清理选中项」。"
+                                            : "「" + cat.Name + "」需要你逐项确认：勾选确定不要的，再点击「清理选中项」（会先移入隔离区）。";
+            }
+            else if (sg.Kind == 1)
+            {
+                var a = sg.Ref as AppEntry;
+                if (a == null) return;
+                side.Selected = 0;
+                ShowPage(0);
+                search.Box.Text = "";
+                foreach (Chip k in kindChips) k.Checked = (int)k.Tag == 0;
+                kindFilter = 0;
+                FillList();
+                ListViewItem li;
+                if (itemMap.TryGetValue(a, out li))
+                {
+                    lv.SelectedItems.Clear();
+                    li.Selected = true;
+                    li.Focused = true;
+                    li.EnsureVisible();
+                    lv.Focus();
+                }
+                status.Text = "已选中「" + a.Name + "」：确认不再需要后，点击「卸载并清理」。";
+            }
+            else if (sg.Kind == 2) Reveal(sg.Ref as string);
+        }
+
+        void GoCleanSafe()
+        {
+            side.Selected = 1;
+            ShowPage(1);
+            if (junk.Count == 0) { status.Text = "还没有扫描结果：选好磁盘后点击「开始扫描」。"; return; }
+            ApplyLevel(1);
+            status.Text = "已勾选「优先清理」和「建议清理」两级的项目，检查后点击「清理选中项」。";
         }
 
         // =====================================================================
@@ -1260,13 +1394,27 @@ namespace GeekCleaner
 
         static void Shot(Form f, string file)
         {
+            if (f.WindowState != FormWindowState.Normal) f.WindowState = FormWindowState.Normal;
+            if (f.Width < 800) f.Size = new Size(1316, 839);
+            f.PerformLayout();
+            f.Refresh();
             Rectangle r = f.Bounds;
             using (var bmp = new Bitmap(r.Width, r.Height))
             {
-                using (Graphics g = Graphics.FromImage(bmp)) g.CopyFromScreen(r.Location, Point.Empty, r.Size);
+                // 先让窗口自己画进位图（屏幕关闭或锁屏时也能截），失败再退回抓屏
+                bool ok = false;
+                using (Graphics g = Graphics.FromImage(bmp))
+                {
+                    IntPtr hdc = g.GetHdc();
+                    try { ok = PrintWindow(f.Handle, hdc, 2); } finally { g.ReleaseHdc(hdc); }
+                    if (!ok) g.CopyFromScreen(r.Location, Point.Empty, r.Size);
+                }
                 bmp.Save(file, System.Drawing.Imaging.ImageFormat.Png);
             }
         }
+
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        static extern bool PrintWindow(IntPtr hwnd, IntPtr hdc, uint flags);
 
         async void RunShots()
         {
@@ -1274,8 +1422,14 @@ namespace GeekCleaner
             await Task.Delay(500);
             while (isBusy) await Task.Delay(300);
             await Task.Delay(5000);
+            while (apps.Count > 0 && !apps.All(a => a.DetailsLoaded)) await Task.Delay(500);
+            await Task.Delay(800);
             sortCol = 6; sortAsc = true; lv.SortColumn = 6; SortApps(); FillList();
-            for (int i = 1; i < 4 && i < lv.Items.Count; i++) lv.Items[i].Selected = true;
+            var steamGame = apps.FirstOrDefault(a => a.Launcher == "Steam" && a.InstallLocation != null);
+            ListViewItem pick = null;
+            if (steamGame != null) itemMap.TryGetValue(steamGame, out pick);
+            if (pick == null && lv.Items.Count > 2) pick = lv.Items[2];
+            if (pick != null) { pick.Selected = true; pick.EnsureVisible(); }
             await Task.Delay(600);
             Shot(this, Path.Combine(ShotDir, "apps.png"));
 
@@ -1296,6 +1450,10 @@ namespace GeekCleaner
             while (isBusy) await Task.Delay(300);
             await Task.Delay(700);
             Shot(this, Path.Combine(ShotDir, "disk.png"));
+            foreach (Chip k in diskModes) k.Checked = (int)k.Tag == 0;
+            ShowDiskMode(0);
+            await Task.Delay(500);
+            Shot(this, Path.Combine(ShotDir, "disk-folders.png"));
             Close();
         }
     }

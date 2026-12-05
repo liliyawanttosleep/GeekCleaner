@@ -24,6 +24,15 @@ namespace GeekCleaner
         public int RunCount;
         public int Advice;            // 0 无, 1 建议卸载, 2 可考虑卸载, 3 常用, 4 驱动/运行库
         public string AdviceText = "", AdviceWhy = "";
+        // 0.6 新增：功能识别、重要级别、平台信息
+        public string Category = "", Function = "", ImportanceWhy = "", Description = "";
+        public int Importance = 2;    // 0 核心·勿删, 1 重要, 2 一般, 3 可清理
+        public string Launcher, AppId, MainExe; // Launcher: "Steam" 等；MainExe: 主程序路径
+        public string LocationNote = "";        // 安装位置的来源说明
+        public bool DetailsLoaded;
+
+        public string ImportanceText { get { return Knowledge.LevelNames[Math.Max(0, Math.Min(3, Importance))]; } }
+        public string FunctionText { get { return Category.Length == 0 ? Function : Category + "｜" + Function; } }
 
         public int IdleDays { get { return LastUsed == DateTime.MinValue ? -1 : Math.Max(0, (int)(DateTime.Now - LastUsed).TotalDays); } }
 
@@ -68,10 +77,12 @@ namespace GeekCleaner
             ReadUninstall(list, RegistryHive.LocalMachine, "HKLM", UN32, AppKind.Machine32);
             ReadUninstall(list, RegistryHive.CurrentUser, "HKCU", UN, AppKind.User);
             ReadUninstall(list, RegistryHive.CurrentUser, "HKCU", UN32, AppKind.User);
+            ValidateGuesses(list);
             try { ScanPortable(list); } catch { }
             try { ScanStore(list); } catch { }
             try { Usage.Fill(list); } catch { }
-            foreach (var a in list) Advise(a);
+            Guard.KnownApps = list;
+            foreach (var a in list) { Advise(a); Knowledge.Classify(a); }
             return list;
         }
 
@@ -150,7 +161,9 @@ namespace GeekCleaner
                                 string d = Str(s, "InstallDate");
                                 if (d != null && d.Length == 8 && d.All(char.IsDigit))
                                     a.InstallDate = d.Substring(0, 4) + "-" + d.Substring(4, 2) + "-" + d.Substring(6, 2);
-                                GuessLocation(a, Str(s, "InstallLocation"));
+                                string regLoc = Str(s, "InstallLocation");
+                                if (sub.StartsWith("Steam App ", StringComparison.OrdinalIgnoreCase)) ResolveSteam(a, sub.Substring(10).Trim(), regLoc);
+                                else GuessLocation(a, regLoc);
                                 list.Add(a);
                             }
                         }
@@ -161,32 +174,194 @@ namespace GeekCleaner
             catch { }
         }
 
+        /// <summary>
+        /// Steam 游戏：安装目录只从 Steam 自己的清单 (appmanifest) 或注册表里写明、且位于 steamapps\common 下的目录取得，
+        /// 绝不从卸载命令（"…\steam.exe" steam://uninstall/…）或图标位置推断 —— 那样会得到 Steam 根目录（2026-12-05 事故）。
+        /// </summary>
+        static void ResolveSteam(AppEntry a, string appId, string regLoc)
+        {
+            a.Launcher = "Steam";
+            a.AppId = appId;
+            SteamManifest m = null;
+            try { m = Guard.FindSteamManifest(appId); } catch { }
+            if (m != null)
+            {
+                string p = Util.Norm(m.FullPath);
+                if (p != null && Directory.Exists(p) && Guard.CheckWholeDirQuiet(p))
+                {
+                    a.InstallLocation = p;
+                    a.LocationNote = "来自 Steam 游戏清单";
+                }
+                if (m.SizeOnDisk > 0) a.Size = m.SizeOnDisk;
+                if (m.LastPlayed > a.LastUsed) a.LastUsed = m.LastPlayed;
+                if (a.InstallDate.Length == 0 && m.LastUpdated != DateTime.MinValue) a.InstallDate = m.LastUpdated.ToString("yyyy-MM-dd");
+            }
+            if (a.InstallLocation == null)
+            {
+                string loc = Util.Norm(regLoc);
+                if (loc != null && Directory.Exists(loc) && loc.IndexOf("\\steamapps\\common\\", StringComparison.OrdinalIgnoreCase) >= 0 &&
+                    Util.IsSafePath(loc) && Guard.CheckWholeDirQuiet(loc))
+                {
+                    a.InstallLocation = loc;
+                    a.LocationNote = "来自卸载注册表项";
+                }
+            }
+            if (a.InstallLocation == null) a.LocationNote = "Steam 里已没有这个游戏的文件（只剩卸载条目）";
+        }
+
         static void GuessLocation(AppEntry a, string regLoc)
         {
             string loc = Util.Norm(regLoc);
-            if (loc != null && Util.IsSafePath(loc) && Directory.Exists(loc))
+            if (loc != null && Util.IsSafePath(loc) && Directory.Exists(loc) && !Guard.IsLauncherRoot(loc))
             {
                 a.InstallLocation = loc;
+                a.LocationNote = "来自卸载注册表项";
                 return;
             }
-            // 注册表没写安装位置：从图标或卸载程序所在目录推断
+            // 注册表没写安装位置：从图标或卸载程序所在目录推断。
+            // 推断必须同时满足：不是平台/系统“宿主”转交的卸载（steam://、msiexec 等）、文件夹名和程序名相像、
+            // 文件夹不是平台目录且里面没有装着别的程序。否则宁可不知道安装位置，也不能猜错（猜错会删错东西）。
+            string exe, args;
+            bool hosted = Util.SplitCommand(a.UninstallString, out exe, out args) && Guard.IsHostedUninstall(exe, args);
             var cands = new List<string>();
             if (a.DisplayIcon != null)
                 cands.Add(Regex.Replace(a.DisplayIcon.Trim().Trim('"'), @",\s*-?\d+$", "").Trim('"'));
-            string exe, args;
-            if (Util.SplitCommand(a.UninstallString, out exe, out args)) cands.Add(exe);
+            if (exe != null && !hosted) cands.Add(exe);
             foreach (string c in cands)
             {
                 string f = Util.Norm(c);
                 if (f == null || !File.Exists(f)) continue;
+                if (Guard.IsHostedUninstall(f, null)) continue;
                 string dir = Path.GetDirectoryName(f);
-                if (dir != null && Util.IsSafePath(dir))
+                if (dir == null || !Util.IsSafePath(dir) || Guard.IsLauncherRoot(dir)) continue;
+                if (!Guard.NameLike(dir, a)) continue;
+                a.InstallLocation = dir;
+                a.LocationGuessed = true;
+                a.LocationNote = "根据" + (c == exe ? "卸载程序" : "图标") + "位置推断";
+                return;
+            }
+        }
+
+        /// <summary>同一个推断目录被多个程序共用时，说明它是公共目录，不是任何一个程序的安装目录。</summary>
+        static void ValidateGuesses(List<AppEntry> list)
+        {
+            var byLoc = list.Where(a => a.InstallLocation != null).GroupBy(a => a.InstallLocation, StringComparer.OrdinalIgnoreCase);
+            foreach (var g in byLoc)
+            {
+                if (g.Count() < 2) continue;
+                foreach (var a in g)
+                    if (a.LocationGuessed) { a.InstallLocation = null; a.LocationGuessed = false; a.LocationNote = "推断出的目录被多个程序共用，已放弃推断"; }
+            }
+            // 推断目录里装着另一个程序（有明确安装目录）的，也放弃
+            foreach (var a in list.Where(x => x.LocationGuessed).ToList())
+                foreach (var o in list)
+                    if (o != a && o.InstallLocation != null && !o.LocationGuessed &&
+                        !string.Equals(o.InstallLocation, a.InstallLocation, StringComparison.OrdinalIgnoreCase) &&
+                        Util.IsUnder(o.InstallLocation, a.InstallLocation))
+                    { a.InstallLocation = null; a.LocationGuessed = false; a.LocationNote = "推断出的目录里装着其他程序，已放弃推断"; break; }
+        }
+
+        static readonly HashSet<string> GenericExe = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
+            "launcher", "update", "updater", "setup", "install", "installer", "uninstall", "unins000", "uninst", "helper",
+            "crashpad_handler", "crashreporter", "crashhandler", "unitycrashhandler64", "unitycrashhandler32", "notification_helper",
+            "elevation_service", "vc_redist.x64", "vc_redist.x86", "dxsetup", "dotnetfx", "service", "server", "client",
+            "game", "start", "run", "main", "app", "cefsharp.browsersubprocess", "qtwebengineprocess", "7z", "python", "pythonw"
+        };
+
+        /// <summary>
+        /// 后台补充详细信息：主程序、文件说明、开发公司、安装时间、最近使用（Prefetch）、大小。
+        /// prefetch: 程序名(大写, 不含扩展名) → 最后运行时间。
+        /// </summary>
+        public static void Enrich(AppEntry a, Dictionary<string, DateTime> prefetch)
+        {
+            if (a.Kind == AppKind.Store || a.InstallLocation == null || !Directory.Exists(a.InstallLocation)) { a.DetailsLoaded = true; return; }
+            string best = null;
+            DateTime pf = DateTime.MinValue;
+            var exes = new List<string>();
+            try
+            {
+                var stack = new Stack<Tuple<string, int>>();
+                stack.Push(Tuple.Create(a.InstallLocation, 0));
+                int dirs = 0;
+                while (stack.Count > 0 && dirs < 80 && exes.Count < 400)
                 {
-                    a.InstallLocation = dir;
-                    a.LocationGuessed = true;
-                    return;
+                    var t = stack.Pop();
+                    dirs++;
+                    try
+                    {
+                        foreach (string e in Directory.EnumerateFiles(t.Item1, "*.exe")) exes.Add(e);
+                        if (t.Item2 < 3)
+                            foreach (string d in Directory.EnumerateDirectories(t.Item1))
+                            {
+                                if ((File.GetAttributes(d) & FileAttributes.ReparsePoint) != 0) continue;
+                                stack.Push(Tuple.Create(d, t.Item2 + 1));
+                            }
+                    }
+                    catch { }
                 }
             }
+            catch { }
+            if (a.DisplayIcon != null)
+            {
+                string ic = Util.Norm(Regex.Replace(a.DisplayIcon.Trim().Trim('"'), @",\s*-?\d+$", ""));
+                if (ic != null && ic.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) && File.Exists(ic) && Util.IsUnder(ic, a.InstallLocation)) best = ic;
+            }
+            string top = Path.GetFileName(a.InstallLocation);
+            foreach (string e in exes)
+            {
+                string n = Path.GetFileNameWithoutExtension(e);
+                if (GenericExe.Contains(n) || n.IndexOf("unins", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    n.IndexOf("crash", StringComparison.OrdinalIgnoreCase) >= 0 || n.IndexOf("setup", StringComparison.OrdinalIgnoreCase) >= 0) continue;
+                DateTime t;
+                if (prefetch != null && prefetch.TryGetValue(n.ToUpperInvariant(), out t) && t > pf) pf = t;
+                if (best == null && (string.Equals(n, top, StringComparison.OrdinalIgnoreCase) || Guard.NameLike(n, a))) best = e;
+            }
+            if (best == null) best = exes.FirstOrDefault(e => !GenericExe.Contains(Path.GetFileNameWithoutExtension(e)) &&
+                Path.GetFileNameWithoutExtension(e).IndexOf("unins", StringComparison.OrdinalIgnoreCase) < 0);
+            a.MainExe = best;
+            if (best != null)
+            {
+                try
+                {
+                    var vi = FileVersionInfo.GetVersionInfo(best);
+                    string desc = (vi.FileDescription ?? "").Trim();
+                    if (desc.Length > 0 && desc.Length <= 80) a.Description = desc;
+                    if (a.Publisher.Length == 0) a.Publisher = (vi.CompanyName ?? "").Trim();
+                    if (a.Version.Length == 0) a.Version = (vi.ProductVersion ?? "").Trim();
+                }
+                catch { }
+            }
+            if (pf > a.LastUsed) a.LastUsed = pf;
+            if (a.InstallDate.Length == 0)
+            {
+                try { a.InstallDate = Directory.GetCreationTime(a.InstallLocation).ToString("yyyy-MM-dd"); } catch { }
+            }
+            if (a.Size < 0 && !a.LocationGuessed)
+                a.Size = Util.DirSize(a.InstallLocation, System.Threading.CancellationToken.None);
+            a.DetailsLoaded = true;
+        }
+
+        /// <summary>读取 Windows 预读取记录 (C:\Windows\Prefetch)：程序名 → 最后运行时间。需要管理员权限，读不到返回空表。</summary>
+        public static Dictionary<string, DateTime> ReadPrefetch()
+        {
+            var d = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
+            try
+            {
+                string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Prefetch");
+                foreach (string f in Directory.GetFiles(dir, "*.pf"))
+                {
+                    string n = Path.GetFileNameWithoutExtension(f);
+                    int dash = n.LastIndexOf('-');
+                    if (dash <= 0) continue;
+                    n = n.Substring(0, dash);
+                    if (n.EndsWith(".EXE", StringComparison.OrdinalIgnoreCase)) n = n.Substring(0, n.Length - 4);
+                    DateTime t = File.GetLastWriteTime(f);
+                    DateTime old;
+                    if (!d.TryGetValue(n, out old) || t > old) d[n] = t;
+                }
+            }
+            catch { }
+            return d;
         }
 
         // ---------- 便携 / 未注册程序 ----------
@@ -260,13 +435,14 @@ namespace GeekCleaner
 
         static void AddPortable(List<AppEntry> list, List<string> known, string dir, string display, string key, string exe)
         {
-            if (!Util.IsSafePath(dir)) return;
+            if (!Util.IsSafePath(dir) || Guard.IsLauncherRoot(dir)) return;
             var a = new AppEntry();
             a.Name = display;
             a.Kind = AppKind.Portable;
             a.InstallLocation = dir;
             a.DisplayIcon = exe;
             a.KeyName = key;
+            a.LocationNote = "未登记的程序文件夹";
             try
             {
                 var vi = FileVersionInfo.GetVersionInfo(exe);

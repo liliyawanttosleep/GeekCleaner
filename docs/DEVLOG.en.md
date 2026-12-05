@@ -2,140 +2,136 @@
 
 [中文版](DEVLOG.zh-CN.md) · Keep both files in sync: every change gets the same entry in each.
 
-Last updated: 2026-11-13 · Version: 0.5
+Last updated: 2026-12-05 · Version: 0.6
 
 ---
 
 ## 1. What this is
 
-A Windows desktop tool, modelled on Geek Uninstaller, that (a) lists all installed programs and removes them together with their registry entries and leftover files, (b) finds junk files and recommends what to clean, and (c) analyses what occupies a disk. One x64 WinForms executable, built with the C# 5 compiler that ships with Windows. UI in Simplified Chinese, dark theme, custom-drawn controls.
+A Windows desktop tool, modelled on Geek Uninstaller, that (a) lists all installed programs, explains what each one does and how important it is, and removes programs together with their registry entries and leftover files; (b) identifies junk files and recommends what to clean; (c) analyses what occupies one or more disks and recommends cleanups. One x64 WinForms executable, built with the C# 5 compiler that ships with Windows. UI in Simplified Chinese, dark theme, custom-drawn controls.
 
 ## 2. Current features
 
 ### Applications page
 - Sources: uninstall registry keys (HKLM 64-bit, HKLM `WOW6432Node`, HKCU), unregistered program folders (Program Files, `%LocalAppData%\Programs`, drive roots, `Games`, `SteamLibrary\steamapps\common`, … on every fixed drive), and Store apps via `Get-AppxPackage`.
 - Vendor folders with no top-level exe (e.g. `Tencent`, `EA`) are expanded into their sub-programs.
-- Columns: name (with icon; a coloured letter tile when the program has none), version, publisher, size, last used, type, advice. Click a header to sort.
-- Search box; filter chips: all / desktop / portable / Store / suggested for removal.
-- Multi-select (Ctrl/Shift) for batch uninstall or force delete.
-- Uninstall flow: run the program's uninstaller (MSI via `msiexec /x`) → wait for the user to confirm it finished → scan leftovers → show the list → delete what the user leaves ticked.
-- Force delete: skip the uninstaller, scan and delete.
-- Store apps are removed with `Remove-AppxPackage`.
-- Other actions: modify/repair, open install folder, jump to the registry key in regedit, remove only the list entry, web search, update via `winget`.
+- **Columns: name, main function, developer, size, install date, last used, importance.** Click a header to sort.
+- **Detail card** at the bottom for the selected program: main function, developer / version / type, size / install date / last used, install location with its source ("from the Steam app manifest", "inferred from the uninstaller location"), importance with its reason, and advice.
+- **Function and importance** (`src/Knowledge.cs`): about 100 rules matched on name / publisher / main exe give a category (e.g. graphics driver, dev tool, game platform) and a one-line description; otherwise the exe's file description is used. Four importance levels: **core, do not remove** (drivers, runtimes, system components, a game platform that hosts games), **important** (used in the last 30 days, or a commonly needed kind such as browsers, office, dev tools), **normal**, **removable** (large and unused for a long time).
+- **Details are filled in the background**: exe description, company and version (`FileVersionInfo`); last used = newer of UserAssist and Prefetch (`C:\Windows\Prefetch`, admin only); Steam games' size, install time and last played come from `appmanifest_<id>.acf`.
+- Search (name, function, developer); filter chips: all / desktop / portable / Store / games / removable.
+- Multi-select (Ctrl/Shift) for batch uninstall or force delete; the confirmation warns separately about core programs and Steam games.
+- Uninstall flow: run the program's uninstaller (MSI via `msiexec /x`) → wait for the user to confirm it finished → scan leftovers → show the list → process what the user leaves ticked.
+- Store apps are removed with `Remove-AppxPackage`. Other actions: modify/repair, open install folder, jump to the registry key, remove only the list entry, web search, `winget` update.
+- **Quarantine** button: browse, restore or permanently delete items moved away earlier.
 
-### Leftover scan (`LeftoverScanner`)
-- Search terms: cleaned display name (version and bitness stripped), install folder name, uninstall key name; publisher handled separately. A blacklist rejects generic words ("Microsoft", "Update", "Python", …).
-- Registry: full parallel walk of `HKCU\Software` and `HKLM\SOFTWARE`. A key matches when its name equals a term (depth ≤ 4); a value matches when its name or data references the install directory. A `…\shell\<verb>\command` hit removes the whole verb key. A publisher key is removed only if every subkey belongs to the program.
-- Also: services whose `ImagePath` is inside the install directory, firewall rules, scheduled tasks (XML under `System32\Tasks`), folders named after the program under Roaming / Local / LocalLow / ProgramData / Program Files / Common Files / VirtualStore, Start-menu folders, and `.lnk` files pointing into the install directory.
-- Deletion (robust, see `src/Force.cs`): the program enables `SeTakeOwnership`/`SeRestore`/`SeBackup`/`SeDebug` at startup. Processes under the install directory are killed in repeated passes to beat self-restarting watchdogs (e.g. AlibabaProtect). A service is disabled, stopped, and if it will not stop its process is killed by PID, then `sc delete`. On *access denied*, the file/folder's owner is set to Administrators and its DACL replaced with full-control (removing any explicit Deny ACE), then the delete is retried. A registry key that refuses to delete has its ownership taken the same way. Anything still locked by a live process is scheduled for deletion on reboot (`MoveFileEx`). Registry items are exported to `Backups\<timestamp>_<name>.reg` first; emptied parent keys are cleaned up.
+### Leftover scan (`LeftoverScanner`) and deletion safety (rewritten in 0.6)
+- Search terms: cleaned display name, install folder name, uninstall key name (not `Steam App 123` or GUIDs); publisher handled separately; a blacklist of generic words.
+- **The install directory comes only from trusted sources**: registry `InstallLocation`; for Steam games only `steamapps\common\<installdir>` from the `appmanifest`; an inferred directory (icon or uninstaller location) must resemble the program name (`Guard.NameLike`) and must not come from a platform-hosted uninstall (`steam://`, `msiexec`, …, see `Guard.IsHostedUninstall`). Inferred directories shared by several programs or containing other programs are dropped.
+- **Protected locations** (`Guard.LauncherRoots` plus `Util.IsSafePath`): drive roots, Windows, Program Files, the user profile and their parents; every Steam library (from the registry and `libraryfolders.vdf`) with its `steamapps`, `common`, `workshop`, `userdata`, `config`; Epic, WeGame, Ubisoft, GOG folders; the quarantine and backup folders. `Guard.CheckWholeDir` refuses to remove any of these whole, any directory containing them, and any directory containing another program; refused paths are listed at the top of the leftover dialog as "excluded automatically".
+- **When the install directory is not trusted**, registry values, services, firewall rules, tasks and shortcuts are not matched by path (that step deleted the values in the Steam and WallpaperEngine keys during the incident).
+- Folders ≥ 20 GB, or ≥ 2 GB with a name unlike the program, or an inferred install directory, are marked "please confirm" and unticked by default. The confirmation lists folders with sizes and adds a warning above 50 GB.
+- Registry: parallel walk of `HKCU\Software` and `HKLM\SOFTWARE`, same matching as 0.5; exported to `Backups\*.reg` before deletion.
+- **Files and folders are no longer deleted outright; they are moved to a same-volume quarantine** `X:\GeekCleaner.Quarantine\<time>_<name>\` (a rename, instant), with `manifest.txt` (number → original path) and `info.txt` (label, time, matching `.reg` backup). Kept 7 days and purged at startup after that; until then the Quarantine window restores a batch (optionally importing the registry backup) or deletes it permanently. Items that cannot be moved (cross-volume, locked) fall back to the 0.5 force delete only if ≤ 2 GB; larger ones are kept and reported.
+- Stubborn-file handling (take ownership, ACL reset, watchdog kill, service stop) unchanged from 0.5, see `src/Force.cs`.
 
-### Junk cleanup page
-- Targeted categories (system drive): user temp, Windows temp, Windows Update download cache, Delivery Optimization cache, error reports and crash dumps, thumbnail/icon cache, browser caches (Chrome, Edge, Brave, 360, QQ, Firefox), Windows logs, developer caches (pip/npm/NuGet), old installers in Downloads, old Windows installations, recycle bin.
-- Full-drive walk (parallel) for: temp files, crash dumps, unfinished downloads, old logs, `.bak`/`.old`, files ≥ 1 GB. Skips Windows, Program Files, `$Recycle.Bin`, `.git`, `WinSxS`, `Package Cache`, reparse points.
-- Scoring (`JunkItem.Rate`): importance/safety 50 + idle time 30 + size 20. Levels: *clean first* (≥ 78), *recommended* (≥ 60), *can clean* (≥ 40), *your call*. Caps: risk-3 items (large files) are always *your call*; risk-2 items (backups, old installers, Windows.old) never rise above *can clean*.
-- A virtual "overall advice" category lists every item sorted by score.
-- One-click selection by level; per-category tick box; multi-select rows with Space or the context menu.
-- Cleaning deletes permanently; in-use files are skipped and stay in the list. Windows Update service is stopped and restarted around its cache.
+### Junk page
+- Targeted categories (system drive): temp files, Windows Update cache, Delivery Optimization, error reports and dumps, thumbnail cache, browser caches, **GPU shader caches**, Windows logs, dev-tool caches, old installers in Downloads, old Windows installation, Recycle Bin.
+- Full-drive walk finds temp files, crash dumps, partial downloads, old logs, `.bak`/`.old`, files ≥ 1 GB.
+- **Location-aware**: normal / program or game folder / personal folders (Documents, Desktop, Pictures, …) / code repository (a directory with `.git`). Large files and logs inside program and game folders are not listed; `.log`/`.bak` inside repositories are reference only; `node_modules`, `.venv`, `site-packages` and the quarantine are skipped; virtual disk images are always "your call".
+- **Every item has a "reason" column** explaining why it is listed (e.g. "old log, not modified for 193 days", "large file, 13 days unmodified, inside a code project").
+- Scoring and the four levels as in 0.4 (importance 50 + idle 30 + size 20; risk 3 capped at "your call", risk 2 at "can clean"). One-click buttons never tick "your call".
+- Cleaning: risk 0–1 caches are deleted; risk ≥ 2 items (backups, old installers, large files, …) go to quarantine and can be restored for 7 days; `Windows.old` is the exception (too large; deleted directly, stated in the confirmation).
 
 ### Disk analysis page
-- Read-only parallel walk of one drive.
-- Donut chart of space by file category (video, image, audio, document, archive, installer/image, program/library, game/resource data, dev/code, virtual disk, Windows system, other, unreadable/reserved), with legend.
-- Cards: used/total, free, file count, folder count.
-- File-age distribution in five buckets by last-write time.
-- Right-hand list with three modes: folder sizes (two levels), largest files (≥ 100 MB, top 300), extension ranking.
-- A one-line summary of findings under the title.
+- **Several disks can be selected** and are analysed together; results are merged (donut centre shows "N disks").
+- Donut by file category, summary cards, file-age distribution; right-hand list has four modes: **cleanup suggestions**, folders (two levels), largest files, file types.
+- **Suggestions after analysis** (`Advisor.Build`) in four safety levels: safe / recommended / confirm first / reference only. Sources: the junk categories found by a junk scan of the same disks, large long-unused "removable" programs, old installers (≥ 90 days) and old archives (≥ 1 year, ≥ 500 MB) outside program areas, low free space, the hibernation file. Double-clicking a suggestion acts on it (ticks the category on the junk page, selects the program on the apps page, or reveals the file); "go clean" ticks the safe and recommended levels.
 
 ### Shell
-- Dark theme, sidebar navigation with per-drive free-space bars, animated busy bar, cancellable long operations.
-- App icon generated from vector code (`Logo.Draw`): a gradient "G" ring whose open end breaks into scattering pixel blocks.
-- Manifest: `requireAdministrator`, DPI aware, long-path aware.
+- Dark theme, sidebar with free-space bars, busy indicator, cancellable long operations.
+- Icon generated from vector code (`Logo.Draw`). Manifest: `requireAdministrator`, DPI-aware, long paths.
 
 ## 3. Architecture
 
-See the file table in [AGENTS.md](../AGENTS.md). Key points:
+File list in [AGENTS.md](../AGENTS.md). Key points:
 
-- All scanners run on background threads via `Task.Run`; they report progress through an `Action<string>` and honour a `CancellationToken`. Parallel sections convert `AggregateException` back into `OperationCanceledException`.
-- UI never disables containers while busy (that greys out labels); instead `MainForm.isBusy` guards every action and the action buttons are disabled individually.
-- `DarkList` is an owner-drawn `ListView` used for every list (virtual mode for large ones). It strips `WS_HSCROLL` in `WM_NCCALCSIZE` and stretches one column to fill; it repaints the area below the last row to hide theme-drawn column lines.
-- Check state lives in the model objects (`JunkItem.Checked`, `LeftoverItem.Checked`), not in the list view.
+- Scanners run on `Task.Run`, report through `Action<string>`, honour a `CancellationToken`.
+- While busy, `MainForm.isBusy` blocks all actions and action buttons are disabled individually.
+- `DarkList` is a custom-drawn `ListView` (virtual mode for big lists). Check state lives in the data objects.
+- Deletion safety has three layers: **locating** (`AppScanner.ResolveSteam`, the safe `GuessLocation`, `ValidateGuesses`) → **exclusion during the scan** (`Guard.CheckWholeDir`, the `instSure` switch) → **re-check before deletion and move to quarantine** (`LeftoverScanner.Delete`, `Quarantine.Session`). Run `--selftest` after touching any of them.
+- `AppEntry` details (`Enrich`, `Knowledge.Classify`) are filled in the background after the list appears; `DetailsLoaded` marks completion.
 
 ## 4. Verification status
 
-Be honest about this section when you update it.
+Keep this section honest when you update it.
 
-**Verified by running (read-only):**
-- Program enumeration on the developer machine: 259 entries.
-- Leftover scan for Git: 18 items found in ~14 s (was ~52 s before parallelisation).
-- Junk scan of D: and disk analysis of D: (~815k files in ~3 s with a warm cache).
-- All three pages and the leftover dialog, by screenshot from a non-elevated build.
+**Actually run (read-only, or only on test folders):**
+- `GeekCleaner.exe --selftest` (non-elevated build, 2026-12-05): all pass. Covers path boundaries, protected folders, hosted-uninstall detection and name similarity; found the 2 Steam libraries on the dev machine and confirmed they cannot be removed whole; enumerated 267 programs, none of which has a platform folder (or its parent) as install directory; all 15 inferred directories resemble their program names; **replayed the incident via reflection**: "樱姬" (Steam App 1732740, game files gone) no longer gets an install directory, and a scan forced to use `E:\steam` as install directory lists no platform folders and no registry values; a real Steam game's (Stellar Blade) leftovers contain only its own `steamapps\common\StellarBlade`; the D: junk scan (4.7 s) lists nothing inside `.git`, no large files in game libraries, and every item has a reason; the quarantine completed move → list → restore → purge on test files in `tools\out`.
+- Only 4 of 267 programs end up as "other / purpose not identified".
+- Screenshot mode (`--shot`) checked the apps page (with a Steam game's detail card), the junk page, and the disk page's suggestions and folders; no overlapping controls.
 
-**Not executed by the developer agent:**
-- Any real uninstall, leftover deletion, registry deletion or backup/restore round-trip.
-- Batch uninstall across several programs.
-- Junk cleaning (the project owner appears to have run it themselves; no report of problems, but no formal test either).
-- Reboot-delete scheduling, service deletion, scheduled-task deletion.
-- **The 0.5 force-delete path (take-ownership, ACL reset, watchdog kill, PID-kill of services) has not been run against a real stubborn target.** It compiles and the read-only UI is unaffected; the logic follows standard Windows admin practice but needs a real test. The project owner's own report of AlibabaProtect ("access denied" on 684 items, 0 B freed) is the motivating case and the thing to verify next.
-- The elevated exe itself was never launched by the agent (same sources as the tested build).
-
-There are no automated tests.
+**Not executed by the development agent:**
+- Any real uninstall, leftover deletion or registry deletion, and quarantine/restore on real leftovers (quarantine logic only ran on test folders).
+- The elevated exe itself (same source as the tested build), so **Prefetch reading is unverified** (0 records when not elevated).
+- Actual junk cleaning and quarantining; restoring the registry with `reg import`.
+- Disk analysis with several disks selected: the code path (`DiskStats.Combine`) compiles, but screenshots and the self-test only used D:.
+- The 0.5 force-delete logic is still unverified on real stubborn targets.
 
 ## 5. Known limitations
 
-- "Last used" comes from UserAssist, which only records launches through Explorer / Start menu / desktop. "No record" does not mean unused; such programs get no advice.
-- Steam games often show Steam's own last-launch time because their detected location resolves to the Steam folder.
-- Idle time for junk uses the later of last-write and last-access; antivirus scans refresh last-access, so idle time can be understated (the conservative direction).
-- Portable detection is heuristic: it lists drivers and updater components too (e.g. `Google \ Update`). Deletion always needs confirmation.
-- Some install locations are inferred from the icon or uninstaller path and marked as guessed.
-- A few Store apps without a Start-menu entry show an internal ID as their name.
-- Confirmation and result dialogs are standard light `MessageBox` windows.
-- File deletions have no undo. Protected registry keys (TrustedInstaller-owned) fail and are reported.
-- Name-based matching can produce false positives for programs with very generic names; the review list is the safeguard.
+- "Last used" comes from UserAssist and Prefetch (admin only); "no record" does not mean never used.
+- Function descriptions come from a rule table; new or niche programs show their exe description or "purpose not identified".
+- A Steam game whose files are gone (only the uninstall entry remains) shows no install location; uninstalling is left to Steam.
+- Inferred install locations are labelled with their source; inferences that do not resemble the program name are discarded, so a few programs show no location.
+- Junk idle time uses the newer of modified and accessed time, which errs on the conservative side.
+- The quarantine occupies space on the original disk until purged after 7 days; purge it from the Quarantine window if space is needed now.
+- Confirmation and result dialogs are still the light system `MessageBox`.
 
-## 6. Ideas for next steps
+## 6. Possible next steps
 
-Not commitments; pick what is useful.
+Not commitments; pick as needed.
 
-- Automated tests for the pure logic: `CleanName`, `ContainsPath`, `IsSafePath`, `JunkItem.Rate`, `Usage` decoding.
-- A dry-run mode that writes what would be deleted to a report file.
-- Move deleted leftover files to a quarantine folder with a restore action instead of deleting outright.
-- Dark confirmation dialogs to replace `MessageBox`.
-- Better usage data: Prefetch files, BAM/DAM registry keys, per-game Steam `appmanifest` data.
-- Proper names and icons for Store apps (read `AppxManifest.xml` and resolve `ms-resource:` strings).
-- Duplicate-file finder and empty-folder finder.
-- Click a slice of the donut chart to filter the list; drill down into a folder.
-- Startup-item manager and browser-extension manager.
-- English UI / localisation.
-- Export the program list or analysis to CSV.
+- Dry-run mode writing a report instead of acting.
+- Proper names and icons for Store apps; more function rules.
+- Dark confirmation dialogs; English UI.
+- Duplicate files, empty folders; filter by clicking a donut slice; folder drill-down.
+- Startup items; CSV export.
 
 ## 7. Changelog
 
-### 0.5 — Force delete of stubborn files (2026-11-13)
-- New `src/Force.cs`: enables owner/restore/backup/debug privileges; take-ownership + DACL reset for files, folders and registry keys; repeated-pass process kill to beat watchdogs; stop-or-kill-by-PID for services.
-- `Util.DeleteTree` rewritten: on access-denied it grabs ownership and retries; on in-use it schedules a reboot-delete; honest byte accounting (reboot-scheduled items free 0 B now).
-- Leftover delete: services are disabled + stopped + killed + `sc delete`; protected registry keys have ownership taken before `DeleteSubKeyTree`.
-- Motivated by AlibabaProtect resisting removal (684 access-denied items). **Not yet verified against a real target** — see Verification status.
+### 0.6 — Fix for deleting a Steam library; function, importance, quarantine, multi-disk analysis (2026-12-05)
+- **Incident**: on 2026-12-05 "uninstall and clean leftovers" on the Steam game "樱姬" (only its uninstall entry was left; game files already gone) treated the whole `E:\steam` (the Steam client, the `steamapps` library of about 470 GB, `userdata`, `config`) as leftovers and deleted it permanently, and also deleted values in the Steam and Wallpaper Engine registry keys. Cause: `GuessLocation` fell back to the uninstaller's folder when no install location existed; Steam games uninstall via `"E:\steam\steam.exe" steam://uninstall/<id>`, so the install directory became `E:\steam`; `IsSafePath` did not protect Steam roots; `DeleteTree` bypasses the Recycle Bin.
+- New `src/Guard.cs`: platform-folder protection, hosted-uninstall detection, name similarity, whole-directory checks.
+- `AppScanner`: Steam games located only via `appmanifest`; inferred directories must resemble the program, must not be shared, must not contain other programs.
+- `LeftoverScanner`: no path-based matching when the install directory is not trusted; big and inferred directories need confirmation and start unticked; re-check before deleting.
+- New `src/Quarantine.cs`: same-volume quarantine, 7-day retention, restore, purge, purge-expired at startup.
+- New `src/Knowledge.cs`, `src/Panels.cs`: main function, importance, detail card; new columns and filters on the apps page.
+- Junk identification is location-aware and every item has a reason; GPU shader cache category; risk ≥ 2 cleaning goes to quarantine.
+- Disk analysis accepts several disks and produces graded cleanup suggestions that can be acted on directly.
+- New `src/SelfTest.cs` (`--selftest`) and `tools/dev-build.bat`; screenshot mode now uses `PrintWindow`, so it works with the display off.
+
+### 0.5 — Robust deletion of stubborn files (2026-11-13)
+- New `src/Force.cs`: privilege enablement; take ownership and reset DACL on files, folders, registry keys; repeated process kills to beat watchdogs; stop or kill services by PID.
+- `Util.DeleteTree` rewritten: take ownership on access denied; schedule locked files for reboot deletion; honest byte counts.
+- Leftover deletion: services disabled + stopped + killed + `sc delete`; protected registry keys deleted after taking ownership.
+- Motivated by AlibabaProtect (684 access-denied items). Not yet verified on a real target.
 
 ### 0.4 — Batch, priorities, disk analysis (2026-11-12)
 - Multi-select batch uninstall / force delete with one merged leftover list.
-- Junk scoring and four priority levels; overall-advice category; one-click selection by level; multi-row tick/untick.
-- Usage data from UserAssist; "last used" and "advice" columns; "suggested for removal" filter.
-- New disk-analysis page with donut chart, age distribution and three ranking lists.
-- Fixes found in review: large files were being rated *can clean* → now capped at *your call*; built-in Microsoft Store apps no longer get removal advice; toolbar overlap on the applications page.
+- Junk scoring with four priority levels; combined suggestions category; one-click selection by level; multi-row check toggling.
+- Usage data from UserAssist; new "last used" and "advice" columns.
+- New disk analysis page: donut chart, age distribution, three ranking lists.
 - Project moved to `D:\GeekCleaner`; repository published.
 
-All 0.1–0.4 entries are from a single working session on 2026-11-12.
+0.1–0.4 were produced in one continuous working session on 2026-11-12.
 
-### 0.3 — Redesign
-- Dark theme, sidebar, custom controls, owner-drawn lists, app icon and desktop shortcut.
-- Junk page changed from a tree to category cards plus a virtual detail list (no 2000-item cap).
-- Parallel registry and file walks.
-- Type filter chips; friendly names for Store apps; context-menu verb keys removed whole.
+### 0.3 — UI redesign
+- Dark theme, sidebar, custom controls and list, program icon and desktop shortcut.
+- Junk page became category cards + a virtual detail list; registry and file walks parallelised.
 
-### 0.2 — Fixes after first self-test
-- Vendor folders expanded into sub-programs instead of being listed as one program.
-- Shell-verb registry keys removed entirely rather than leaving a dead menu item.
+### 0.2 — Fixes after first self-review
+- Vendor folders expanded into sub-programs; context-menu verb keys removed whole.
 
 ### 0.1 — First version
-- Program listing (registry, portable, Store), uninstall + leftover scan, force delete, winget updates.
-- Junk scan and clean for C: and D:.
-- Plain WinForms UI with a tab control.
+- Program list, uninstall + leftover scan, force delete, winget update; junk scan and clean on C: and D:.
