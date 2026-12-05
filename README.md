@@ -4,7 +4,7 @@
 
 **English** | [简体中文](README.zh-CN.md)
 
-A Windows uninstaller and disk cleaner in the spirit of Geek Uninstaller: it lists every installed program, removes a program together with its registry entries and leftover files, finds junk files and ranks them by cleaning priority, and shows what is taking up a disk.
+A Windows uninstaller and disk cleaner in the spirit of Geek Uninstaller: it lists every installed program, removes a program together with its registry entries and leftover files, finds junk files and ranks them by cleaning priority, shows what is taking up a disk, manages startup items, and sets the default program for common file formats.
 
 Single `.exe`, no installer, no dependencies beyond the .NET Framework 4.x that ships with Windows 10/11. The interface is in Simplified Chinese.
 
@@ -17,6 +17,8 @@ Single `.exe`, no installer, no dependencies beyond the .NET Framework 4.x that 
 - **Force delete / batch mode** — scan and clean without a working uninstaller; select several programs with Ctrl/Shift.
 - **Junk cleanup** — judged by type, location, idle time and size: files inside programs, games and code projects are protected, every item states why it is listed, four priority levels with one-click selection.
 - **Disk analysis** — analyse several drives at once: donut chart by file type, folder sizes, file-age distribution, largest files, extension ranking, plus graded cleanup suggestions you can act on with a double-click.
+- **Startup** — everything that starts with Windows is pinned at the top (Run keys, Startup folders, scheduled tasks, Store apps) with its function, publisher and advice. Untick to disable (same mechanism as Task Manager, reversible); tick a program in the "other programs" group to add it to startup.
+- **Default apps** — 51 common formats (links, PDF, spreadsheets, documents, images, video, audio, archives, …): pick a format, see the programs that can open it, choose one, and it applies to the whole Windows account (e.g. archives → 7-Zip, so double-clicking an archive opens 7-Zip, which asks for the password of encrypted ones). Where Windows requires confirmation, the program's page in Windows Settings opens and one click finishes it; GeekCleaner never forges user choices or bypasses system protection.
 - **Updates** — hands off to `winget` for upgrading a program or listing all available upgrades.
 
 ## Download

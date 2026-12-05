@@ -9,3 +9,6 @@ Backups/
 
 # screenshots of a real machine (program names, paths) - never commit
 preview-*.png
+
+# old exe renamed aside while it was still running
+*.old

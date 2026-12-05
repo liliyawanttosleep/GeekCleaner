@@ -31,6 +31,8 @@ This program deletes files and registry keys with administrator rights. Keep the
 - Large (≥ 20 GB), name-mismatched (≥ 2 GB) and inferred-install-dir leftovers start unticked with a "please confirm" note.
 - Junk items whose importance cannot be judged (`Risk == 3`, e.g. large files) are capped at the lowest priority level and are never selected by the one-click buttons.
 - The force-delete helpers in `Force.cs` (take-ownership, ACL reset, process/service kill, reboot-delete) only ever run on paths the user ticked in a confirmation list.
+- **Startup items** (`StartupManager`): disabling never deletes the original entry; it writes `StartupApproved` (Run keys, Startup folders), `schtasks /DISABLE` (tasks) or `State = 1` (Store tasks). Only items added by GeekCleaner (`HKCU\Software\GeekCleaner\AddedStartup`) are removed on untick. Policy-locked Store tasks (State 3/4) are not touched. Deleting an invalid item backs it up first.
+- **Default apps** (`Assoc`): only do what Windows allows — create/reuse a ProgId, add it to `OpenWithProgids`, register Capabilities. **Never compute or write `UserChoice` / `UserChoiceLatest` hashes, never delete an existing user choice, never bypass UCPD.** When `Assoc.Set` returns `Assoc.NeedConfirm`, the UI opens the program's page in Windows Settings (`Assoc.SettingsUri`) and re-checks with `Assoc.Effective`. Report honestly which formats changed.
 - **After changing any of the above, run `--selftest` and make sure it reports `RESULT: ALL PASS`.**
 - **Do not run destructive paths against the developer's real machine while testing.** Use the read-only scans and the screenshot mode below.
 
@@ -46,6 +48,10 @@ That produces `tools\out\GeekCleaner-dev.exe` (same source, `tools\test.manifest
 
 - `tools\out\GeekCleaner-dev.exe --selftest tools\out\selftest.txt` — logic checks, launcher-root protection, a replay of the 2026-12-05 incident, a real (read-only) program and Steam scan, a D: junk scan and a quarantine round trip on files it creates in `tools\out`. Exit code 0 = all pass.
 - `tools\out\GeekCleaner-dev.exe --shot tools\out` — loads the app list, runs a junk scan and a disk analysis on drive D (read-only), saves `apps.png`, `junk.png`, `disk.png`, `disk-folders.png`, and exits. Uses `PrintWindow`, so it works with the display off. From PowerShell use `Start-Process ... -Wait` (running it via `cmd /c start /wait` from git-bash has produced no images). `tools\dev-shots.bat` does build + shot.
+
+- `--shot` also saves `startup.png` and `assoc.png` (the 压缩包 group selected).
+- `tools\out\GeekCleaner-dev.exe --assoctest tools\out\assoctest.txt [dialog]` — **writes to the registry** (test extension `.gcassoctest`, ProgIds `GeekCleanerTest.*`, Run value `GeekCleanerSelfTest`; all removed at the end). **Run it outside the Claude desktop app**: the app is MSIX, so `HKCU` writes from a session are redirected to a private hive and Windows never sees them. Use a one-off scheduled task, e.g. register `GeekCleanerAssocTest` (Interactive, Limited) with that command line, start it, wait for the report, unregister it. With `dialog` it opens the Settings page for the test handler and waits up to 3 minutes for someone to pick it.
+- Source edits: the Bash tool turns `\\` into `\` inside heredocs, which has corrupted regex `\b` into backspace characters before. Edit C# with the Edit tool, or have Python write backslashes via `chr(92)`; afterwards check that `grep -P '[\x00-\x08]' src/*.cs` finds nothing.
 
 Both outputs contain the machine's real program names and paths: **never commit them** (`tools\out\` and `preview-*.png` are git-ignored).
 
@@ -64,8 +70,11 @@ Both outputs contain the machine's real program names and paths: **never commit 
 | `src/Analyze.cs` | `DiskAnalyzer` (read-only stats, `DiskStats.Combine` for several disks), `Advisor` (cleanup suggestions), `AnalysisView` (donut) |
 | `src/Theme.cs` | colours, fonts, `Logo` (vector icon), custom controls (`Btn`, `Chip`, `SearchBox`, `Sidebar`, `DarkList`, …) |
 | `src/Panels.cs` | `AppDetail` (detail card on the apps page), `QuarantineForm` |
-| `src/MainForm.cs` | the three pages and all UI flow; `Program.Main`; `--shot` and `--selftest` |
+| `src/MainForm.cs` | apps, junk and disk pages and the UI shell; `Program.Main`; `--shot`, `--selftest`, `--assoctest` |
+| `src/Pages2.cs` | partial `MainForm`: the 开机启动 and 默认应用 pages |
+| `src/Startup.cs` | `StartupItem`, `StartupManager` — scan Run keys / Startup folders / tasks / Store tasks, enable/disable, add, remove, delete invalid |
+| `src/Assoc.cs` | `FileType`, `Handler`, `RegApp`, `Assoc` — format catalog, current handler, candidate programs, ProgId and Capabilities registration, verification, Settings URI, change log |
 | `src/LeftoverForm.cs` | confirmation dialog for leftovers |
-| `src/SelfTest.cs` | `--selftest` |
+| `src/SelfTest.cs` | `--selftest` (read-only) and `--assoctest` (writes test registry values; run outside the Claude app) |
 | `tools/IconGen.cs` | renders `Logo` into a multi-size `.ico` |
 | `tools/dev-build.bat` | non-elevated test build |

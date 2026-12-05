@@ -21,6 +21,7 @@ namespace GeekCleaner
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             if (args.Length == 2 && args[0] == "--selftest") { Environment.ExitCode = SelfTest.Run(args[1]); return; }
+            if (args.Length >= 2 && args[0] == "--assoctest") { Environment.ExitCode = SelfTest.AssocTest(args[1], args.Length > 2 && args[2] == "dialog"); return; }
             Force.EnablePrivileges();   // 激活取得所有权/还原等特权，才能清除顽固文件与注册表项
             Theme.Init();
             var f = new MainForm();
@@ -29,7 +30,7 @@ namespace GeekCleaner
         }
     }
 
-    class MainForm : Form
+    partial class MainForm : Form
     {
         readonly Sidebar side = new Sidebar();
         readonly Panel content = new Panel();
@@ -85,8 +86,8 @@ namespace GeekCleaner
             StartPosition = FormStartPosition.CenterScreen;
             HandleCreated += delegate { Theme.DarkTitle(this); };
 
-            side.Items = new[] { "应用程序", "垃圾清理", "空间分析" };
-            side.Glyphs = new[] { "", "", "" };
+            side.Items = new[] { "应用程序", "垃圾清理", "空间分析", "开机启动", "默认应用" };
+            side.Glyphs = new[] { "", "", "" , "", "" };
             side.Dock = DockStyle.Left;
             side.SelectedChanged += delegate { ShowPage(side.Selected); };
 
@@ -114,7 +115,13 @@ namespace GeekCleaner
             BuildApps();
             BuildJunk();
             BuildDisk();
+            BuildStart();
+            BuildAssoc();
             content.Controls.Add(pageApps);
+            content.Controls.Add(pageStart);
+            content.Controls.Add(pageAssoc);
+            pageStart.Visible = false;
+            pageAssoc.Visible = false;
             content.Controls.Add(pageJunk);
             content.Controls.Add(pageDisk);
             pageJunk.Visible = false;
@@ -136,7 +143,11 @@ namespace GeekCleaner
             pageApps.Visible = i == 0;
             pageJunk.Visible = i == 1;
             pageDisk.Visible = i == 2;
-            if (i == 0) lv.Fit(); else if (i == 1) fileList.Fit(); else diskList.Fit();
+            pageStart.Visible = i == 3;
+            pageAssoc.Visible = i == 4;
+            if (i == 0) lv.Fit(); else if (i == 1) fileList.Fit(); else if (i == 2) diskList.Fit();
+            else if (i == 3) { startList.Fit(); LoadStart(); }
+            else { typeList.Fit(); handList.Fit(); if (!assocLoaded) LoadAssoc(); }
         }
 
         Btn Action(string text, string glyph, int kind, EventHandler h, string tip)
@@ -1454,6 +1465,27 @@ namespace GeekCleaner
             ShowDiskMode(0);
             await Task.Delay(500);
             Shot(this, Path.Combine(ShotDir, "disk-folders.png"));
+
+            side.Selected = 3;
+            ShowPage(3);
+            await Task.Delay(500);
+            while (startLoading) await Task.Delay(300);
+            await Task.Delay(800);
+            Shot(this, Path.Combine(ShotDir, "startup.png"));
+
+            side.Selected = 4;
+            ShowPage(4);
+            for (int i = 0; i < 100 && types.Count == 0; i++) await Task.Delay(300);
+            foreach (ListViewItem li in typeList.Items)
+            {
+                var t = li.Tag as FileType;
+                li.Selected = t != null && t.Group == "压缩包";
+                if (li.Selected) li.EnsureVisible();
+            }
+            await Task.Delay(500);
+            for (int i = 0; i < 60 && handTitle.Text.StartsWith("正在"); i++) await Task.Delay(300);
+            await Task.Delay(800);
+            Shot(this, Path.Combine(ShotDir, "assoc.png"));
             Close();
         }
     }

@@ -152,6 +152,37 @@ namespace GeekCleaner
                 Check(!sugg.Any(s => s.Kind == 2 && s.Ref is string && Guard.SteamLibraries().Any(l => Util.IsUnder((string)s.Ref, l))), "建议里没有游戏库里的文件");
             }
 
+            // ---- 9. 开机启动项（只读） ----
+            var sitems = StartupManager.Scan(apps);
+            var sreal = sitems.Where(i => !i.Candidate).ToList();
+            Info("开机启动项 " + sreal.Count + " 个（启用 " + sreal.Count(i => i.Enabled && !i.Missing) + "，禁用 " + sreal.Count(i => !i.Enabled) +
+                 "，失效 " + sreal.Count(i => i.Missing) + "），可加入的其他程序 " + sitems.Count(i => i.Candidate) + " 个");
+            foreach (var i in sreal.Take(60))
+                Info("  " + (i.Missing ? "失效" : i.Enabled ? "启用" : "禁用") + " | " + i.SourceText + " | " + i.Name + " | " + (i.Function.Length > 0 ? i.Function : "-") + " | " + i.Advice);
+            Check(sreal.Count > 0, "读到了开机启动项");
+            Check(sreal.All(i => i.Source != StartSource.None && i.Name.Length > 0), "每个启动项都有来源和名称");
+            Check(!sitems.Any(i => i.Candidate && i.Exe != null && sreal.Any(r => r.Exe != null && r.Exe.Equals(i.Exe, StringComparison.OrdinalIgnoreCase))),
+                  "已经开机启动的程序不会重复出现在「其他程序」里");
+            string ex1 = StartupManager.ExeOf(@"cmd /c ""C:\Tools\a.exe"" -x");
+            Check(ex1 != null && ex1.EndsWith(@"\a.exe", StringComparison.OrdinalIgnoreCase), "cmd /c 命令行取到真正的程序（得到 " + (ex1 ?? "null") + "）");
+            string ex2 = StartupManager.ExeOf(@"""C:\Program Files\Foo\foo.exe"" --tray");
+            Check(ex2 != null && ex2.EndsWith(@"Foo\foo.exe", StringComparison.OrdinalIgnoreCase), "带引号和参数的命令行取到程序");
+
+            // ---- 10. 默认应用（只读） ----
+            var tlist = Assoc.Catalog();
+            foreach (var t in tlist) Assoc.Refresh(t);
+            Info("UCPD 保护驱动: " + (Assoc.UcpdActive ? "运行中（http、https、.pdf 交给 Windows 设置）" : "未运行"));
+            foreach (var t in tlist)
+            {
+                var c = Assoc.Candidates(t, apps);
+                Info("  " + t.Ext.PadRight(7) + " 现在: " + (t.CurName ?? "未设置") + "  | 可选 " + c.Count + ": " +
+                     string.Join(", ", c.Take(8).Select(h => h.Name + (h.NeedCreate ? "*" : "")) ) + (Assoc.NeedsSettings(t) ? "  [设置页]" : ""));
+            }
+            Check(tlist.Count(t => t.CurName != null) >= tlist.Count / 2, "大部分常用格式读得到当前默认程序");
+            Check(tlist.Where(t => t.Group == "压缩包" || t.Group == "视频").All(t => Assoc.Candidates(t, apps).Count > 0), "压缩包和视频格式都列得出可选程序");
+            Check(Assoc.NeedsSettings(tlist.First(t => t.Ext == "https")), "https 交给 Windows 设置");
+            Check(!Assoc.NeedsSettings(tlist.First(t => t.Ext == ".7z")), ".7z 可以直接设置");
+
             // ---- 8. 隔离区往返（只动测试文件） ----
             string baseDir = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(reportPath)), "qtest_" + DateTime.Now.ToString("HHmmss"));
             Directory.CreateDirectory(Path.Combine(baseDir, "victim", "sub"));
@@ -176,6 +207,134 @@ namespace GeekCleaner
             if (b2 != null) Quarantine.Purge(b2, null);
             Check(!Quarantine.List().Any(b => b.Label == "selftest-purge") && !File.Exists(Path.Combine(baseDir, "single.txt")), "永久删除一批");
             try { Directory.Delete(baseDir, true); } catch { }
+        }
+
+        /// <summary>
+        /// GeekCleaner.exe --assoctest &lt;报告&gt;：在当前用户注册表里用测试用的扩展名 .gcassoctest 和测试启动项
+        /// 实际走一遍“设为默认 / 恢复 / 加入开机启动 / 禁用 / 恢复 / 移除”，最后全部清掉。不碰任何真实格式和启动项。
+        /// </summary>
+        public static int AssocTest(string reportPath, bool dialog)
+        {
+            log = new StringBuilder();
+            fails = 0;
+            log.AppendLine("GeekCleaner assoc/startup write test  " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
+            const string ext = ".gcassoctest", pidA = "GeekCleanerTest.A";
+            string sys = Environment.GetFolderPath(Environment.SpecialFolder.System);
+            string exeA = Path.Combine(sys, "notepad.exe"), exeB = Path.Combine(sys, "charmap.exe");
+            string fe = @"Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\" + ext;
+            string ownPid = null;
+            try
+            {
+                using (var k = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(@"Software\Classes\" + pidA + @"\shell\open\command")) k.SetValue("", "\"" + exeA + "\" \"%1\"");
+                using (var k = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(@"Software\Classes\" + ext)) k.SetValue("", pidA);
+                var t = new FileType { Ext = ext, Desc = "test", Group = "test" };
+                Assoc.Refresh(t);
+                Check(t.CurExe != null && t.CurExe.EndsWith("notepad.exe", StringComparison.OrdinalIgnoreCase), "初始：测试格式由 notepad 打开（得到 " + (t.CurExe ?? "null") + "）");
+
+                // 1. 这种格式没有“用户选择”、也没有别的可选程序：登记后 Windows 直接采用
+                var hb = Assoc.FromExe(exeB);
+                string err = Assoc.Set(t, hb);
+                ownPid = hb.ProgId;
+                Check(err == null, "没有别的选择时，设为 charmap 直接生效" + (err == null ? "" : "（" + (err == Assoc.NeedConfirm ? "需要确认" : err) + "）"));
+                Check(t.CurExe != null && t.CurExe.EndsWith("charmap.exe", StringComparison.OrdinalIgnoreCase), "Windows 现在用 charmap 打开（得到 " + (t.CurExe ?? "null") + "）");
+                Check(Assoc.Previous(ext) == pidA, "日志里记下了原来的 ProgId");
+                using (var r = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\RegisteredApplications"))
+                    Check(r != null && r.GetValue(ownPid) != null && Assoc.SettingsUri(hb).Contains(Uri.EscapeDataString(ownPid)), "GeekCleaner 新建的程序登记进“已注册应用”，Windows 设置页能找到它");
+                Info("设为 charmap 后: " + Assoc.Diag(ext));
+
+                // 2. 已有“用户选择”时：不删除、不伪造，交给 Windows 自己的确认窗口
+                using (var k = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(fe + @"\UserChoiceLatest")) k.SetValue("Hash", "AAAAAAAAAAA=");
+                using (var k = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(fe + @"\UserChoiceLatest\ProgId")) k.SetValue("ProgId", ownPid);
+                var back = Assoc.HandlerFor(pidA);
+                err = back == null ? "找不到原来的程序" : Assoc.Set(t, back);
+                Check(err == null || err == Assoc.NeedConfirm, "恢复上一次：登记成功" + (err == null || err == Assoc.NeedConfirm ? (err == null ? "（直接生效）" : "（需要在 Windows 窗口确认）") : "（" + err + "）"));
+                using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(fe + @"\UserChoiceLatest\ProgId"))
+                    Info(k != null && (k.GetValue("ProgId") as string) == ownPid ? "测试用的 UserChoiceLatest 原样保留" :
+                         "测试用的 UserChoiceLatest 不见了：它的校验值是假的，Windows 查询关联时会自己清掉（Set 里没有任何删除用户选择的代码）");
+                Info("恢复后: " + Assoc.Diag(ext));
+
+                // 3. 三个程序都登记、没有用户选择：Windows 要求确认，Set 如实返回“需要确认”
+                Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(fe + @"\UserChoiceLatest", false);
+                using (var k = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(@"Software\Classes\" + ext + @"\OpenWithProgids")) k.SetValue("GeekCleanerTest.C", "");
+                using (var k = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(@"Software\Classes\GeekCleanerTest.C\shell\open\command")) k.SetValue("", "\"" + Path.Combine(sys, "mspaint.exe") + "\" \"%1\"");
+                err = Assoc.Set(t, Assoc.FromExe(exeB));
+                bool eff = Assoc.Effective(t, hb, ownPid);
+                Check((err == null) == eff && (err == null || err == Assoc.NeedConfirm), "三个候选时：返回值和 Windows 实际状态一致（" + (eff ? "已生效" : "需要确认，现在是 " + (t.CurName ?? "询问")) + "）");
+                Info("三个候选后: " + Assoc.Diag(ext));
+
+                // 4. 可选（人工）：打开 Windows 设置里 charmap 的默认应用页，等人在那里确认，最多 3 分钟
+                if (dialog && !eff)
+                {
+                    string uri = Assoc.SettingsUri(hb);
+                    Info("打开 " + uri);
+                    System.Diagnostics.Process.Start(uri);
+                    for (int i = 0; i < 90 && !eff; i++) { System.Threading.Thread.Sleep(2000); eff = Assoc.Effective(t, hb, ownPid); }
+                    Check(eff, "在 Windows 设置页确认后生效（现在 " + (t.CurName ?? "null") + "）");
+                    Info("确认后: " + Assoc.Diag(ext));
+                }
+            }
+            catch (Exception ex) { fails++; log.AppendLine("[FAIL] 关联测试异常: " + ex); }
+            finally
+            {
+                try { Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(@"Software\Classes\" + ext, false); } catch { }
+                try { Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(@"Software\Classes\" + pidA, false); } catch { }
+                try { Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(@"Software\Classes\GeekCleanerTest.C", false); } catch { }
+                if (ownPid != null && ownPid.StartsWith(Assoc.OwnPrefix)) try { Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(@"Software\Classes\" + ownPid, false); } catch { }
+                if (ownPid != null && ownPid.StartsWith(Assoc.OwnPrefix))
+                {
+                    try { Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(@"Software\GeekCleaner\Capabilities\" + ownPid, false); } catch { }
+                    try { using (var r = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\RegisteredApplications", true)) if (r != null) r.DeleteValue(ownPid, false); } catch { }
+                }
+                try { Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(fe, false); } catch { }
+                try
+                {
+                    using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\ApplicationAssociationToasts", true))
+                        if (k != null) foreach (string n in k.GetValueNames()) if (n.EndsWith("_" + ext, StringComparison.OrdinalIgnoreCase)) k.DeleteValue(n, false);
+                }
+                catch { }
+            }
+
+            // ---- 开机启动：只动自己建的测试值 ----
+            const string runKey = @"Software\Microsoft\Windows\CurrentVersion\Run", testVal = "GeekCleanerSelfTest";
+            const string apKey = @"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
+            try
+            {
+                using (var k = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(runKey)) k.SetValue(testVal, "\"" + exeB + "\" /test");
+                var it = StartupManager.Scan(null).FirstOrDefault(i => i.Source == StartSource.RunUser && i.ValueName == testVal);
+                Check(it != null && it.Enabled, "扫描到测试启动项且为启用");
+                if (it != null)
+                {
+                    string e = StartupManager.SetEnabled(it, false);
+                    var again = StartupManager.Scan(null).FirstOrDefault(i => i.Source == StartSource.RunUser && i.ValueName == testVal);
+                    Check(e == null && again != null && !again.Enabled, "禁用后重新扫描显示已禁用" + (e == null ? "" : "（" + e + "）"));
+                    using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(runKey))
+                        Check(k != null && k.GetValue(testVal) != null, "禁用不删除原来的启动值");
+                    e = StartupManager.SetEnabled(again, true);
+                    again = StartupManager.Scan(null).FirstOrDefault(i => i.Source == StartSource.RunUser && i.ValueName == testVal);
+                    Check(e == null && again != null && again.Enabled, "恢复后显示已启用");
+                }
+                var cand = new StartupItem { Candidate = true, Name = "GeekCleaner 测试加入", Exe = exeB };
+                string e2 = StartupManager.Add(cand);
+                string added = cand.ValueName;
+                var found = StartupManager.Scan(null).FirstOrDefault(i => i.Source == StartSource.RunUser && i.ValueName == added);
+                Check(e2 == null && found != null && found.Enabled && found.AddedByUs, "加入开机启动：Run 里出现并标记为 GeekCleaner 加入");
+                if (found != null)
+                {
+                    e2 = StartupManager.SetEnabled(found, false);
+                    using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(runKey))
+                        Check(e2 == null && (k == null || k.GetValue(added) == null), "取消勾选 GeekCleaner 加入的项：直接移除");
+                }
+            }
+            catch (Exception ex) { fails++; log.AppendLine("[FAIL] 启动项测试异常: " + ex); }
+            finally
+            {
+                try { using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(runKey, true)) if (k != null) { k.DeleteValue(testVal, false); k.DeleteValue("GeekCleaner 测试加入", false); } } catch { }
+                try { using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(apKey, true)) if (k != null) { k.DeleteValue(testVal, false); k.DeleteValue("GeekCleaner 测试加入", false); } } catch { }
+                try { using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\GeekCleaner\AddedStartup", true)) if (k != null) k.DeleteValue("GeekCleaner 测试加入", false); } catch { }
+            }
+            log.AppendLine(fails == 0 ? "RESULT: ALL PASS" : "RESULT: " + fails + " FAIL");
+            File.WriteAllText(reportPath, log.ToString(), Encoding.UTF8);
+            return fails == 0 ? 0 : 1;
         }
     }
 }

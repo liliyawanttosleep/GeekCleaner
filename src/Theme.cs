@@ -606,6 +606,7 @@ namespace GeekCleaner
         public Action<ListViewItem> CheckToggle;
         public Func<ListViewItem, Image> IconGetter;
         public Func<ListViewItem, int, Color> PillColor;
+        public Func<ListViewItem, string> HeaderGetter;   // 返回非 null 的行画成分组标题（整行一段文字）
         public int FillColumn = -1, SortColumn = -1;
         public bool SortAsc = true;
         public string EmptyText;
@@ -668,7 +669,7 @@ namespace GeekCleaner
             base.OnMouseDown(e);
             if (CheckToggle == null || e.Button != MouseButtons.Left || e.X > Theme.S(36)) return;
             ListViewItem it = GetItemAt(Theme.S(8), e.Y);
-            if (it != null) { CheckToggle(it); InvalidateRow(it.Index); }
+            if (it != null && (HeaderGetter == null || HeaderGetter(it) == null)) { CheckToggle(it); InvalidateRow(it.Index); }
         }
 
         protected override void OnKeyDown(KeyEventArgs e)
@@ -680,6 +681,7 @@ namespace GeekCleaner
             foreach (int i in SelectedIndices)
             {
                 ListViewItem it = Items[i];
+                if (HeaderGetter != null && HeaderGetter(it) != null) continue;
                 if (first) { target = !CheckGetter(it); first = false; }
                 if (CheckGetter(it) != target) CheckToggle(it);
                 InvalidateRow(i);
@@ -705,6 +707,17 @@ namespace GeekCleaner
         {
             Graphics g = e.Graphics;
             Rectangle r = e.Bounds;
+            string hdr = HeaderGetter != null ? HeaderGetter(e.Item) : null;
+            if (hdr != null)
+            {
+                if (e.ColumnIndex != 0) return;
+                Rectangle hr = e.Item.Bounds;
+                using (var b = new SolidBrush(e.Item.Selected ? Theme.Sel : Theme.Bg)) g.FillRectangle(b, hr);
+                using (var p = new Pen(Theme.Border)) g.DrawLine(p, hr.Left, hr.Bottom - 1, hr.Right, hr.Bottom - 1);
+                TextRenderer.DrawText(g, hdr, Theme.UiBold, new Rectangle(hr.X + Theme.S(10), hr.Y + Theme.S(6), hr.Width - Theme.S(20), hr.Height - Theme.S(6)),
+                    Theme.Accent2, TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
+                return;
+            }
             if (e.ColumnIndex == 0) r.Width = Columns[0].Width;
             bool sel = e.Item.Selected, hot = e.ItemIndex == hover;
             using (var b = new SolidBrush(sel ? Theme.Sel : hot ? Theme.Panel : Theme.Bg)) g.FillRectangle(b, r);

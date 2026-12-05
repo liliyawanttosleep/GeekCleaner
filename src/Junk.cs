@@ -320,7 +320,7 @@ namespace GeekCleaner
                     var info = new Native.SHQUERYRBINFO();
                     info.cbSize = System.Runtime.InteropServices.Marshal.SizeOf(typeof(Native.SHQUERYRBINFO));
                     if (Native.SHQueryRecycleBin(d, ref info) == 0 && info.i64NumItems > 0)
-                        rb.Items.Add(new JunkItem { FsPath = "回收站 (" + d.TrimEnd('\\') + ")  共 " + info.i64NumItems + " 个对象", Size = info.i64Size, Checked = true, RecycleDrive = d, CatName = rb.Name });
+                        rb.Items.Add(new JunkItem { FsPath = "回收站 (" + d.TrimEnd('\\') + ")  共 " + info.i64NumItems + " 个对象", Size = info.i64Size, Checked = true, RecycleDrive = d, CatName = rb.Name, Why = "回收站里是你已经删除过的文件，清空后不能再还原" });
                 }
                 catch { }
             }

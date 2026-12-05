@@ -9,8 +9,8 @@ using System.Threading;
 [assembly: System.Reflection.AssemblyTitle("GeekCleaner")]
 [assembly: System.Reflection.AssemblyProduct("GeekCleaner")]
 [assembly: System.Reflection.AssemblyDescription("Windows uninstaller and disk cleaner")]
-[assembly: System.Reflection.AssemblyVersion("0.6.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("0.6.0.0")]
+[assembly: System.Reflection.AssemblyVersion("0.7.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("0.7.0.0")]
 
 namespace GeekCleaner
 {

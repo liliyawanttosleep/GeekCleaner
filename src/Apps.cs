@@ -494,13 +494,46 @@ namespace GeekCleaner
                 a.Name = p[0];
                 a.PackageFullName = p[1];
                 a.Version = p[2];
-                Match m = Regex.Match(p[3], @"CN=([^,]+)");
-                a.Publisher = m.Success ? m.Groups[1].Value : p[3];
                 a.InstallLocation = Util.Norm(p[4]);
+                a.Publisher = StorePublisher(p[3]);
+                string mDisp, mPub;
+                ReadManifest(a.InstallLocation, out mDisp, out mPub);
+                // 商店签名的包发布者是一串编号（CN=6099D0EF-...），改用清单里的发布者显示名
+                if ((a.Publisher.Length == 0 || Regex.IsMatch(a.Publisher, @"^[0-9A-Fa-f]{8}-")) && mPub != null) a.Publisher = mPub;
+                if (Regex.IsMatch(a.Publisher, @"^[0-9A-Fa-f]{8}-")) a.Publisher = "";
+                // 开始菜单里没有名字时，包名去掉前缀可能只剩 App、Desktop 这类词，改用清单里的显示名
+                if (a.Name.Length <= 8 && Regex.IsMatch(a.Name, @"^(App|Desktop|Client|Main|Application)$", RegexOptions.IgnoreCase))
+                    a.Name = mDisp ?? p[1].Split('_')[0];
                 a.Kind = AppKind.Store;
                 a.KeyName = p[0];
                 list.Add(a);
             }
+        }
+
+        static string StorePublisher(string dn)
+        {
+            foreach (string key in new[] { "O", "CN" })
+            {
+                Match m = Regex.Match(dn ?? "", @"(?:^|,\s*)" + key + @"=(""[^""]*""|[^,]+)");
+                if (m.Success) return m.Groups[1].Value.Trim().Trim('"').Trim();
+            }
+            return (dn ?? "").Trim();
+        }
+
+        static void ReadManifest(string dir, out string display, out string publisher)
+        {
+            display = publisher = null;
+            try
+            {
+                string f = dir == null ? null : Path.Combine(dir, "AppxManifest.xml");
+                if (f == null || !File.Exists(f)) return;
+                string x = File.ReadAllText(f);
+                Match m = Regex.Match(x, @"<DisplayName>([^<]+)</DisplayName>");
+                if (m.Success && !m.Groups[1].Value.StartsWith("ms-resource", StringComparison.OrdinalIgnoreCase)) display = System.Net.WebUtility.HtmlDecode(m.Groups[1].Value.Trim());
+                m = Regex.Match(x, @"<PublisherDisplayName>([^<]+)</PublisherDisplayName>");
+                if (m.Success && !m.Groups[1].Value.StartsWith("ms-resource", StringComparison.OrdinalIgnoreCase)) publisher = System.Net.WebUtility.HtmlDecode(m.Groups[1].Value.Trim());
+            }
+            catch { }
         }
     }
     /// <summary>从系统的启动记录 (UserAssist) 读取每个程序的启动次数和最后一次启动时间。</summary>

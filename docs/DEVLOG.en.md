@@ -2,13 +2,13 @@
 
 [中文版](DEVLOG.zh-CN.md) · Keep both files in sync: every change gets the same entry in each.
 
-Last updated: 2026-12-05 · Version: 0.6
+Last updated: 2026-12-05 · Version: 0.7
 
 ---
 
 ## 1. What this is
 
-A Windows desktop tool, modelled on Geek Uninstaller, that (a) lists all installed programs, explains what each one does and how important it is, and removes programs together with their registry entries and leftover files; (b) identifies junk files and recommends what to clean; (c) analyses what occupies one or more disks and recommends cleanups. One x64 WinForms executable, built with the C# 5 compiler that ships with Windows. UI in Simplified Chinese, dark theme, custom-drawn controls.
+A Windows desktop tool, modelled on Geek Uninstaller, that (a) lists all installed programs, explains what each one does and how important it is, and removes programs together with their registry entries and leftover files; (b) identifies junk files and recommends what to clean; (c) analyses what occupies one or more disks and recommends cleanups; (d) manages startup items; (e) sets the default program for common file formats and links. One x64 WinForms executable, built with the C# 5 compiler that ships with Windows. UI in Simplified Chinese, dark theme, custom-drawn controls.
 
 ## 2. Current features
 
@@ -48,6 +48,25 @@ A Windows desktop tool, modelled on Geek Uninstaller, that (a) lists all install
 - Donut by file category, summary cards, file-age distribution; right-hand list has four modes: **cleanup suggestions**, folders (two levels), largest files, file types.
 - **Suggestions after analysis** (`Advisor.Build`) in four safety levels: safe / recommended / confirm first / reference only. Sources: the junk categories found by a junk scan of the same disks, large long-unused "removable" programs, old installers (≥ 90 days) and old archives (≥ 1 year, ≥ 500 MB) outside program areas, low free space, the hibernation file. Double-clicking a suggestion acts on it (ticks the category on the junk page, selects the program on the apps page, or reveals the file); "go clean" ticks the safe and recommended levels.
 
+### Startup page (0.7)
+- Sources: the `Run` keys of `HKCU`, `HKLM` and `HKLM WOW6432Node`; the current-user and all-users Startup folders (`.lnk` targets resolved); scheduled tasks with a logon or boot trigger (XML under `System32\Tasks`, `Microsoft` folder excluded); Store app startup tasks (`AppModel\SystemAppData\<family>\<task>\State`).
+- **Startup items are pinned at the top**: the first group "开机启动项" lists every item (running ones first, disabled ones after); the second group "其他程序" lists the other desktop programs on the machine, and **ticking one adds it to startup** (an `HKCU\...\Run` value, recorded in `HKCU\Software\GeekCleaner\AddedStartup`); unticking removes it again.
+- Columns: name, state, main function, publisher, source, advice. Function and publisher come from the apps-page rule table or the exe's version info. Drivers, security, input and sync components are marked "keep" and disabling them asks for confirmation.
+- **Enable/disable uses the same mechanism as Task Manager**: `Run` keys and Startup folders get a `StartupApproved` binary value (first byte 02 enabled, 03 disabled, plus a timestamp), leaving the original entry untouched so it can be ticked back; scheduled tasks use `schtasks /Change /ENABLE|/DISABLE`; Store tasks change `State` (2 enabled, 1 disabled by user; 3 and 4 are policy-locked and left alone).
+- Items whose target no longer exists are marked "invalid"; "删除失效项" exports the registry value to `Backups\*.reg` and moves `.lnk` files to quarantine before removing them.
+- `ExeOf` looks through `rundll32`, `cmd /c`, `explorer`, `wscript` and similar hosts to find the program actually started.
+
+### Default apps page (0.7)
+- Left: common formats in groups: web browser (http, https, .html, .htm), e-mail (mailto), PDF, spreadsheets, documents, presentations, plain text and code, images, video, audio, archives, e-books; 51 in total, each showing which program opens it now (`AssocQueryString`). Clicking a group header selects the whole group.
+- Right: programs that can open the selected formats: registered ones (`RegisteredApplications` Capabilities, `OpenWithProgids`, `OpenWithList`, `Applications\*\SupportedTypes`), installed programs recognised from a per-group list (7-Zip, WinRAR, Bandizip, PotPlayer, VLC, …), and "其他程序…" to pick any exe. Several ProgIds of the same shell program (Explorer) are merged into one row. "n/m" shows how many of the selected formats it handles.
+- **Setting a default (applies to the whole Windows account)**:
+  1. The program's own ProgId for that format (e.g. `7-Zip.7z`) is preferred; otherwise GeekCleaner creates `HKCU\Software\Classes\GeekCleaner.Open.<exe>` (`"exe" "%1"`, icon, name) and adds it to the format's `OpenWithProgids`. The previous program is logged in `Backups\default-apps.log`, which "恢复上一次" uses to switch back.
+  2. If the program has no registered-application entry, GeekCleaner registers Capabilities for it as `GeekCleaner.Open.<exe>` (listing only the formats chosen for it), so Windows Settings has a default-apps page for it.
+  3. Right after registering, it checks which program Windows actually uses. If the format had no user choice and no other candidate, the registration takes effect immediately.
+  4. Everything else (an existing user choice, several candidates, URL protocols, the UCPD-protected http / https / .pdf) **is confirmed in Windows**: GeekCleaner opens that program's default-apps page in Windows Settings, the user clicks "Set default" or picks it per format, then clicks OK in GeekCleaner, which checks again and reports exactly which formats changed.
+- **User choices are never forged or deleted**: `UserChoice` / `UserChoiceLatest` in Windows 10/11 carry a hash so that software cannot silently change defaults; this machine (build 26300) uses `UserChoiceLatest`, whose algorithm is new, and ignores a legacy `UserChoice`. GeekCleaner does not compute or write these hashes, does not delete the user's existing choice (that would turn the format into "ask every time"), and does not bypass UCPD.
+- Example: select the archive group and 7-Zip → .zip / .7z / .rar etc. open in 7-Zip on double-click; for encrypted archives 7-Zip shows its own password prompt (7-Zip's behaviour).
+
 ### Shell
 - Dark theme, sidebar with free-space bars, busy indicator, cancellable long operations.
 - Icon generated from vector code (`Logo.Draw`). Manifest: `requireAdministrator`, DPI-aware, long paths.
@@ -70,6 +89,9 @@ Keep this section honest when you update it.
 - `GeekCleaner.exe --selftest` (non-elevated build, 2026-12-05): all pass. Covers path boundaries, protected folders, hosted-uninstall detection and name similarity; found the 2 Steam libraries on the dev machine and confirmed they cannot be removed whole; enumerated 267 programs, none of which has a platform folder (or its parent) as install directory; all 15 inferred directories resemble their program names; **replayed the incident via reflection**: "樱姬" (Steam App 1732740, game files gone) no longer gets an install directory, and a scan forced to use `E:\steam` as install directory lists no platform folders and no registry values; a real Steam game's (Stellar Blade) leftovers contain only its own `steamapps\common\StellarBlade`; the D: junk scan (4.7 s) lists nothing inside `.git`, no large files in game libraries, and every item has a reason; the quarantine completed move → list → restore → purge on test files in `tools\out`.
 - Only 4 of 267 programs end up as "other / purpose not identified".
 - Screenshot mode (`--shot`) checked the apps page (with a Steam game's detail card), the junk page, and the disk page's suggestions and folders; no overlapping controls.
+- **Startup and default apps (2026-12-05)**: `--selftest` gained read-only checks (startup scan, `ExeOf` parsing, current and candidate programs for all 51 formats, candidates found for archives and video): all pass. `--assoctest` writes to the registry and is **run outside the Claude app by a one-off scheduled task `GeekCleanerAssocTest`** (the app is MSIX, so `HKCU` writes from the session are redirected); it only uses the test extension `.gcassoctest` and a test startup value and removes everything afterwards: registration takes effect directly, the old program is logged, the new program appears under registered applications, several candidates correctly return "needs confirmation"; **with the `dialog` argument it opens the Settings page, and the development agent used screen control to pick Character Map in Windows' own "choose default app" window, after which the program confirmed the change**; startup scan, disable (original value kept), enable, add and remove all pass. Result: ALL PASS.
+- Screenshot mode adds `startup.png` and `assoc.png`; layouts checked.
+
 
 **Not executed by the development agent:**
 - Any real uninstall, leftover deletion or registry deletion, and quarantine/restore on real leftovers (quarantine logic only ran on test folders).
@@ -77,6 +99,9 @@ Keep this section honest when you update it.
 - Actual junk cleaning and quarantining; restoring the registry with `reg import`.
 - Disk analysis with several disks selected: the code path (`DiskStats.Combine`) compiles, but screenshots and the self-test only used D:.
 - The 0.5 force-delete logic is still unverified on real stubborn targets.
+- No real format (.zip, .mp4, …) was changed; the 7-Zip password prompt for encrypted archives is 7-Zip's own behaviour and was not tested.
+- Startup changes that need admin rights (`HKLM`, all-users Startup folder, scheduled tasks) were not executed; only `HKCU` test values were.
+
 
 ## 5. Known limitations
 
@@ -87,6 +112,9 @@ Keep this section honest when you update it.
 - Junk idle time uses the newer of modified and accessed time, which errs on the conservative side.
 - The quarantine occupies space on the original disk until purged after 7 days; purge it from the Quarantine window if space is needed now.
 - Confirmation and result dialogs are still the light system `MessageBox`.
+- Default apps apply to the current Windows account. Except for formats with no user choice and no other candidate, the user has to confirm once on the Windows Settings page; Windows 10/11 requires this.
+- The Settings page differs between Windows versions; some have no "Set default" button at the top, so formats must be picked one by one.
+
 
 ## 6. Possible next steps
 
@@ -96,9 +124,16 @@ Not commitments; pick as needed.
 - Proper names and icons for Store apps; more function rules.
 - Dark confirmation dialogs; English UI.
 - Duplicate files, empty folders; filter by clicking a donut slice; folder drill-down.
-- Startup items; CSV export.
+- CSV export; startup-time impact of each startup item.
 
 ## 7. Changelog
+
+### 0.7 — Startup manager, default apps (2026-12-05)
+- New `src/Startup.cs` (`StartupManager`) and the 开机启动 page: startup items pinned on top, other programs added by ticking; enable/disable via Task Manager's `StartupApproved` mechanism; scheduled tasks and Store startup tasks; invalid items removed after backup.
+- New `src/Assoc.cs` (`Assoc`) and the 默认应用 page: 51 common formats in 12 groups, programs that can open the selection, set default, other program, undo, Windows Settings. Only registrations Windows allows; when confirmation is needed, the program's default-apps page in Windows Settings is opened and the result checked afterwards. No forged `UserChoice` hashes, no deleting of existing choices, no UCPD bypass.
+- New `src/Pages2.cs` (partial `MainForm` holding the two new pages); `DarkList` supports group header rows.
+- `--assoctest [dialog]`: real writes on a test extension and a test startup value; must run outside the Claude app (see AGENTS.md).
+- Fixes: Store app publishers no longer show the signing ID (read `PublisherDisplayName` from `AppxManifest.xml`), and names are no longer just `App`; 15 regex `\b` in `Knowledge.cs` had been written as backspace characters by an earlier script, which disabled rules such as `alas`, `rtss` and `tgp`; restored. `tgp` no longer matches ChatGPT as a game platform, and `charles` no longer matches TranslucentTB's author as a packet sniffer; the Recycle Bin item now has a reason (the self-test flagged it whenever a Recycle Bin was not empty).
 
 ### 0.6 — Fix for deleting a Steam library; function, importance, quarantine, multi-disk analysis (2026-12-05)
 - **Incident**: on 2026-12-05 "uninstall and clean leftovers" on the Steam game "樱姬" (only its uninstall entry was left; game files already gone) treated the whole `E:\steam` (the Steam client, the `steamapps` library of about 470 GB, `userdata`, `config`) as leftovers and deleted it permanently, and also deleted values in the Steam and Wallpaper Engine registry keys. Cause: `GuessLocation` fell back to the uninstaller's folder when no install location existed; Steam games uninstall via `"E:\steam\steam.exe" steam://uninstall/<id>`, so the install directory became `E:\steam`; `IsSafePath` did not protect Steam roots; `DeleteTree` bypasses the Recycle Bin.
