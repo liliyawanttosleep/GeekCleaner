@@ -310,6 +310,7 @@ namespace GeekCleaner
     /// <summary>圆角按钮。Kind: 0 普通, 1 主要(强调色), 2 危险, 3 仅图标</summary>
     class Btn : Flat
     {
+        public Func<bool> Can;     // 除了“不忙”，还要满足的条件（例如已选中程序）
         public int Kind;
         public string Glyph;
         public bool Small;
@@ -377,7 +378,8 @@ namespace GeekCleaner
             Font tf = Kind == 1 ? Theme.UiBold : Theme.Ui;
             const TextFormatFlags fl = TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine;
             Ring(g, rad);
-            int x = Text.Length == 0 ? (Width - Theme.S(18)) / 2 : Theme.S(Small ? 14 : 15);
+            int tw = Text.Length == 0 ? 0 : TextRenderer.MeasureText(g, Text, tf, Size.Empty, fl).Width;
+            int x = Math.Max(Theme.S(6), (Width - tw - (Glyph == null ? 0 : Theme.S(18) + (tw > 0 ? Theme.S(5) : 0))) / 2);
             if (Glyph != null)
             {
                 TextRenderer.DrawText(g, Glyph, Theme.Glyph, new Rectangle(x, 1, Theme.S(18), Height), fg, fl | TextFormatFlags.HorizontalCenter);
@@ -450,7 +452,12 @@ namespace GeekCleaner
             Box.Font = Theme.Ui;
             Box.GotFocus += delegate { Invalidate(); };
             Box.LostFocus += delegate { Invalidate(); };
-            Box.HandleCreated += delegate { Theme.SendMessage(Box.Handle, 0x1501, IntPtr.Zero, cue); };
+            // 系统自带的占位文字太暗，自己画一个
+            var hint = new Label { Text = cue, Font = Theme.Ui, ForeColor = Theme.Sub, BackColor = Theme.Panel, AutoSize = false, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, Cursor = Cursors.IBeam, UseMnemonic = false };
+            hint.Click += delegate { Box.Focus(); };
+            Box.AccessibleName = cue;
+            Box.TextChanged += delegate { hint.Visible = Box.TextLength == 0; };
+            Box.Controls.Add(hint);
             Controls.Add(Box);
             Cursor = Cursors.IBeam;
         }
@@ -654,8 +661,31 @@ namespace GeekCleaner
             fitting = false;
         }
 
-        int lastCw = -1;
-        protected override void OnResize(EventArgs e) { base.OnResize(e); Fit(); }
+        int lastCw = -1, keepTop = -1;
+        protected override void OnResize(EventArgs e)
+        {
+            base.OnResize(e);
+            Fit();
+            if (keepTop < 0) return;
+            int t = keepTop;
+            keepTop = -1;
+            try { if (Count > 0) { EnsureVisible(Count - 1); EnsureVisible(Math.Min(t, Count - 1)); } } catch { }
+            Invalidate();
+        }
+
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+        struct WinPos { public IntPtr Wnd, After; public int X, Y, W, H; public uint Flags; }
+
+        /// <summary>虚拟列表滚到下方时直接变高，会一直空白。所以变高之前先滚回顶部，变完再回到原来的位置。</summary>
+        void KeepScroll(ref Message m)
+        {
+            if (m.Msg == 0x46 && IsHandleCreated && Count > 0)
+            {
+                var p = (WinPos)System.Runtime.InteropServices.Marshal.PtrToStructure(m.LParam, typeof(WinPos));
+                if ((p.Flags & 1) == 0 && p.H > Height)
+                    try { var top = TopItem; if (top != null && top.Index > 0) { keepTop = top.Index; EnsureVisible(0); } } catch { }
+            }
+        }
         protected override void OnClientSizeChanged(EventArgs e) { base.OnClientSizeChanged(e); Fit(); }
         protected override void OnColumnWidthChanged(ColumnWidthChangedEventArgs e) { base.OnColumnWidthChanged(e); Fit(); }
 
@@ -789,6 +819,7 @@ namespace GeekCleaner
 
         protected override void WndProc(ref Message m)
         {
+            KeepScroll(ref m);
             if (m.Msg == 0x0083 && FillColumn >= 0) Theme.NoHScroll(m.HWnd); // WM_NCCALCSIZE
             base.WndProc(ref m);
             // 滚动条在布局/绘制过程中才出现时，事后再校正一次

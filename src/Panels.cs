@@ -55,11 +55,11 @@ namespace GeekCleaner
                 int pw = TextRenderer.MeasureText(lvl, Theme.Small, Size.Empty, TextFormatFlags.NoPadding).Width + S(18);
                 int nw = Math.Min(w - pw - S(12), TextRenderer.MeasureText(a.Name, tf, Size.Empty, TextFormatFlags.NoPadding).Width + S(4));
                 TextRenderer.DrawText(g, a.Name, tf, new Rectangle(x0, y - S(2), nw, S(24)), Theme.Text, fl);
-                Color c = LevelColors[Math.Max(0, Math.Min(3, a.Importance))];
+                Color c = a.Suspect != null ? Theme.Danger : LevelColors[Math.Max(0, Math.Min(3, a.Importance))];
                 RectangleF pr = new RectangleF(x0 + nw + S(10), y, pw, S(20));
                 Theme.FillRound(g, Color.FromArgb(40, c), pr, S(10));
                 TextRenderer.DrawText(g, lvl, Theme.Small, Rectangle.Round(pr), c, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
-                TextRenderer.DrawText(g, a.ImportanceWhy, Theme.Small, new Rectangle((int)pr.Right + S(10), y, x0 + w - (int)pr.Right - S(10), S(20)), c, fl);
+                TextRenderer.DrawText(g, a.Suspect ?? a.ImportanceWhy, Theme.Small, new Rectangle((int)pr.Right + S(10), y, x0 + w - (int)pr.Right - S(10), S(20)), c, fl);
             }
             y += S(30);
             int cw = w / 3;
@@ -177,7 +177,7 @@ namespace GeekCleaner
         async void RestoreBatch()
         {
             var b = CurBatch();
-            if (b == null || !Dlg.Ask(this, "恢复「" + b.Label + "」？", (b.Entries.Count + b.Actions.Count) + " 项会放回原处；原位置已有同名内容的不覆盖。", "恢复", false)) return;
+            if (b == null || !Dlg.Ask(this, "恢复「" + b.Label + "」？", (b.Entries.Count + b.Actions.Count) + " 项会放回原处；原位置已有同名内容的不覆盖。" + (b.Actions.Any(x => x[1] == "reg") ? "\n其中的开机启动、服务和系统改动会重新生效。" : ""), "恢复", false)) return;
             await DoRestore(b, null);
         }
 
@@ -194,6 +194,7 @@ namespace GeekCleaner
             var failed = await Task.Run(() => { try { return Quarantine.Restore(b, only == null, only); } catch (Exception ex) { return new List<string> { ex.Message }; } });
             SetBusy(false, failed.Count == 0 ? (only == null ? "已恢复「" + b.Label + "」" + (b.Actions.Any(a => a[1] == "reg") ? "，其中的系统服务重启后生效" : "") : "已恢复 " + only.Count + " 个文件") : "");
             if (failed.Count > 0) Dlg.Info(this, "有 " + failed.Count + " 项没有恢复", string.Join("\n", failed.Take(15)));
+            Sys.ForgetAuto();
             LoadQuar();
         }
 

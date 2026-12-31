@@ -81,7 +81,7 @@ namespace GeekCleaner
             wrap.Controls.Add(lv);
 
             var foot = new Panel { Dock = DockStyle.Bottom, Height = Theme.S(64), BackColor = Theme.Bg };
-            var bAll = new Btn("全选", null, 0);
+            var bAll = new Btn("选中推荐项", null, 0);
             var bNone = new Btn("全不选", null, 0);
             var bDel = new Btn("清除", null, 1);
             var bCancel = new Btn("取消", null, 0);
@@ -143,6 +143,7 @@ int n = items.Count(i => i.Checked);
         public string Name = "";
         public int DoneCount, Kept;
         public bool Canceled, Unchecked, Erased;
+        public List<string> KeptNames = new List<string>();
         public List<LeftoverItem> Done = new List<LeftoverItem>(), Ask = new List<LeftoverItem>();     // Ask：需要用户决定的
         public List<string[]> Left = new List<string[]>();          // { 没清掉的, 原因 }
         public List<string> Batches = new List<string>();           // 隔离批次，用于恢复和抹除

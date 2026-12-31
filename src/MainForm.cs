@@ -152,7 +152,7 @@ namespace GeekCleaner
             if (!isBusy) status.Text = "";
             switch (i)
             {
-                case PHome: if (apps.Count > 0) UpdateHome(); break;
+                case PHome: if (apps.Count > 0) { UpdateHome(); LoadPc(); } break;
                 case PApps: lv.Fit(); break;
                 case PJunk: fileList.Fit(); break;
                 case PDisk: diskList.Fit(); break;
@@ -241,7 +241,7 @@ namespace GeekCleaner
             busyBar.Active = busy;
             cancel.Visible = busy;
             status.Text = msg;
-            foreach (Btn b in actionBtns) b.Enabled = !busy;
+            foreach (Btn b in actionBtns) b.Enabled = !busy && (b.Can == null || b.Can());
         }
 
         void Report(string s)
@@ -273,7 +273,9 @@ namespace GeekCleaner
             search = new SearchBox("搜索名称、用途或公司");
             search.Width = S(210);
             search.Box.TextChanged += delegate { FillList(); };
-            var un = Action("卸载", null, 1, delegate { DoUninstall(false); }, "运行程序自带的卸载，再清除残留");
+            var un = unBtn = Action("卸载", null, 1, delegate { DoUninstall(false); }, "运行程序自带的卸载，再清除残留");
+            un.Can = () => lv.SelectedIndices.Count > 0;
+            un.Enabled = false;
             var more = More(
                 "强制删除", (Action)delegate { DoUninstall(true); },
                 "更新", (Action)UpdateSelected,
@@ -324,7 +326,7 @@ namespace GeekCleaner
             lv.EmptyText = "正在读取…";
             lv.SubGetter = li => ((AppEntry)li.Tag).Function;
             lv.IconGetter = li => { var a = (AppEntry)li.Tag; return (a.IconImg as Image) ?? Theme.LetterIcon(a.Name); };
-            lv.PillColor = (li, col) => col == 4 ? AppDetail.LevelColors[((AppEntry)li.Tag).Importance] : Color.Empty;
+            lv.PillColor = (li, col) => col == 4 ? (((AppEntry)li.Tag).Suspect != null ? Theme.Danger : AppDetail.LevelColors[((AppEntry)li.Tag).Importance]) : Color.Empty;
             lv.ColumnClick += delegate(object o, ColumnClickEventArgs e)
             {
                 if (sortCol == e.Column) sortAsc = !sortAsc; else { sortCol = e.Column; sortAsc = !(e.Column == 2 || e.Column == 3); }
@@ -374,12 +376,15 @@ namespace GeekCleaner
             FillList();
         }
 
+        Btn unBtn;
+
         void ShowDetail()
         {
             var sel = new List<AppEntry>();
             foreach (ListViewItem li in lv.SelectedItems) sel.Add((AppEntry)li.Tag);
             if (sel.Count == 1) detail.Show(sel[0]); else if (sel.Count > 1) detail.ShowMany(sel); else detail.Show(null);
             detail.Visible = sel.Count > 0;
+            unBtn.Enabled = !isBusy && unBtn.Can();
             if (sel.Count == 1 && lv.SelectedItems.Count == 1) lv.SelectedItems[0].EnsureVisible();
         }
 
@@ -828,6 +833,7 @@ namespace GeekCleaner
             var rest = found.Where(i => !chosen.Contains(i.Display)).ToList();
             cr.Ask = rest.Where(i => i.Warn.Length > 0).ToList();
             cr.Kept = rest.Count - cr.Ask.Count;
+            cr.KeptNames = rest.Where(i => i.Warn.Length == 0).Select(i => i.FsPath != null ? NameOf(i.FsPath) : i.ValueName != null && i.ValueName.Length > 0 ? i.ValueName : NameOf(i.KeyPath ?? i.Display)).ToList();
             ShowResult(cr);
             LoadApps();
         }
@@ -887,7 +893,7 @@ namespace GeekCleaner
             else if (r.Left.Count > 0) resHead.Set("还剩", r.Left.Count + " 项", "「" + r.Name + "」已清除 " + r.DoneCount + " 项，剩下的见下面的原因。");
             else if (r.Unchecked) resHead.Set("已清除", r.DoneCount + " 项", "「" + r.Name + "」的复查被取消，还不能确定是否清干净。");
             else if (r.Ask.Count > 0) resHead.Set("已清除", r.DoneCount + " 项", "「" + r.Name + "」还有 " + r.Ask.Count + " 项要你决定。");
-            else if (r.Kept > 0) resHead.Set("已清除", r.DoneCount + " 项", "「" + r.Name + "」按你的选择保留了 " + r.Kept + " 项。");
+            else if (r.Kept > 0) resHead.Set("已清除", r.DoneCount + " 项", "「" + r.Name + "」按你的选择保留了 " + r.Kept + " 项" + (r.KeptNames.Count > 0 ? "：" + string.Join("、", r.KeptNames.Take(2)) + (r.KeptNames.Count > 2 ? " 等" : "") : "") + "。");
             else resHead.Set("已清干净", "", "「" + r.Name + "」" + (r.DoneCount > 0 ? "清除了 " + r.DoneCount + " 项，" : "") + "重新检查后没有发现残留。");
             resHead.Toggle(resUndo, r.Batches.Count > 0 && !r.Erased);
             resView.Data = r;
@@ -912,7 +918,7 @@ namespace GeekCleaner
             var r = await Task.Run(() => Remover.Delete(new List<LeftoverItem> { it }, r0.Name, Report, tk));
             SetBusy(false, "");
             r0.Ask.Remove(it);
-            if (r.Batch != null) r0.Batches.Add(r.Batch);
+            if (r.Batch != null) { r0.Batches.Add(r.Batch); r0.Erased = false; }     // 抹除之后又清除的，有新的备份
             if (r.Reasons.Count > 0 || r.Canceled) r0.Left.Add(new[] { it.Display, r.Reasons.Values.FirstOrDefault() ?? "已取消" });
             else { r0.Done.Add(it); r0.DoneCount++; }
             ShowResult(r0);

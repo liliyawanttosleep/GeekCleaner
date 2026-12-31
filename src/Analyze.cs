@@ -21,7 +21,7 @@ namespace GeekCleaner
         public static readonly Color[] Colors = {
             Color.FromArgb(139, 124, 255), Color.FromArgb(56, 189, 248), Color.FromArgb(244, 114, 182), Color.FromArgb(61, 245, 196),
             Color.FromArgb(255, 190, 110), Color.FromArgb(255, 138, 101), Color.FromArgb(96, 165, 250), Color.FromArgb(250, 204, 21),
-            Color.FromArgb(52, 211, 153), Color.FromArgb(255, 107, 129), Color.FromArgb(120, 130, 160), Color.FromArgb(86, 94, 120),
+            Color.FromArgb(52, 211, 153), Color.FromArgb(255, 107, 129), Color.FromArgb(120, 130, 160), Color.FromArgb(128, 138, 168),
             Color.FromArgb(58, 63, 82), Color.FromArgb(148, 163, 184)
         };
         static readonly Dictionary<string, int> map = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);

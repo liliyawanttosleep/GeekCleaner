@@ -493,6 +493,9 @@ namespace GeekCleaner
             }
         }
 
+        /// <summary>重新读取自启动位置（清除或恢复之后，旧结果已经过时）。</summary>
+        public static void ForgetAuto() { lock (autoLock) autoCache = null; }
+
         static Dictionary<string, string> ReadAuto(CancellationToken ct)
         {
             var d = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);

@@ -16,7 +16,7 @@ namespace GeekCleaner
     {
         public string Name = "", Command = "", Exe, Publisher = "", Function = "", Advice = "";
         public StartSource Source = StartSource.None;
-        public bool Enabled, Candidate, AddedByUs, Missing, Keep, Locked;
+        public bool Enabled, Candidate, AddedByUs, Missing, Keep, Locked, Hidden;
         public string ValueName;   // Run 键里的值名，或启动文件夹里的 .lnk 文件名
         public string LnkPath;     // 启动文件夹里的快捷方式
         public string TaskPath;    // 计划任务路径（\ 开头）
@@ -196,8 +196,8 @@ namespace GeekCleaner
                 string d = stack.Pop();
                 string[] files, dirs;
                 try { files = Directory.GetFiles(d); dirs = Directory.GetDirectories(d); } catch { continue; }
-                foreach (string sd in dirs)
-                    if (!Path.GetFileName(sd).Equals("Microsoft", StringComparison.OrdinalIgnoreCase)) stack.Push(sd);
+                foreach (string sd in dirs) stack.Push(sd);
+                bool ms = Util.IsUnder(d, Path.Combine(root, "Microsoft"));
                 foreach (string f in files)
                 {
                     string xml;
@@ -217,6 +217,13 @@ namespace GeekCleaner
                         Enabled = !(s.Success && s.Groups[1].Value.Equals("false", StringComparison.OrdinalIgnoreCase))
                     };
                     it.Exe = Util.Norm(cmd.Trim('"'));
+                    if (ms)
+                    {
+                        // Microsoft 目录下只列伪装的：指向 Windows 以外、没有有效签名的程序
+                        string win = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+                        if (it.Exe == null || !File.Exists(it.Exe) || Util.IsUnder(it.Exe, win) || Sys.IsSigned(it.Exe)) continue;
+                        it.Hidden = true;
+                    }
                     list.Add(it);
                 }
             }
@@ -346,7 +353,7 @@ namespace GeekCleaner
             }
             else if (it.AddedByUs) it.Advice = "你在这里加的";
             else if (it.Locked) it.Advice = "由系统策略控制，不能改";
-            else it.Advice = it.Enabled ? "可以关掉，用时再打开" : "";
+            else it.Advice = a != null && a.Suspect != null ? "可疑，建议卸载这个程序" : it.Hidden ? "伪装成系统任务，建议关掉" : it.Enabled ? "可以关掉" : "";
         }
 
         // ------------------------------------------------------------------

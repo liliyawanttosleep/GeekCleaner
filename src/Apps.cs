@@ -31,7 +31,8 @@ namespace GeekCleaner
         public string LocationNote = "";        // 安装位置的来源说明
         public bool DetailsLoaded;
 
-        public string ImportanceText { get { return Knowledge.LevelNames[Math.Max(0, Math.Min(3, Importance))]; } }
+        public string Suspect;                 // 劫持、注入等可疑行为；null 表示没有发现
+        public string ImportanceText { get { return Suspect != null ? "可疑" : Knowledge.LevelNames[Math.Max(0, Math.Min(3, Importance))]; } }
         public string FunctionText { get { return Category.Length == 0 ? Function : Category + "｜" + Function; } }
 
         public int IdleDays { get { return LastUsed == DateTime.MinValue ? -1 : Math.Max(0, (int)(DateTime.Now - LastUsed).TotalDays); } }

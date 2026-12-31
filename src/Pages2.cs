@@ -219,6 +219,8 @@ namespace GeekCleaner
         {
             assocHead = new PageHead("默认应用", "左边选文件格式，右边选程序。");
             var set = Action("设为默认", null, 1, delegate { ApplyAssoc(); }, null);
+            set.Can = () => handList.SelectedIndices.Count > 0;
+            set.Enabled = false;
             var other = Action("其他程序…", null, 0, delegate { BrowseHandler(); }, "列表里没有时，手动选择 .exe");
             var more = More(
                 "恢复上一次的程序", (Action)UndoAssoc,
@@ -286,6 +288,7 @@ namespace GeekCleaner
             handList.SelectedIndexChanged += delegate
             {
                 var h = handList.SelectedItems.Count == 1 ? handList.SelectedItems[0].Tag as Handler : null;
+                set.Enabled = !isBusy && set.Can();
                 if (h != null && !isBusy) status.Text = h.Exe ?? h.Aumid ?? "";
             };
 

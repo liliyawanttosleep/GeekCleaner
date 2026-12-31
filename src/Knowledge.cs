@@ -23,6 +23,11 @@ namespace GeekCleaner
             G("开发|数据库|终端|虚拟机", "开发"), G("游戏|模拟器", "游戏"), G("通讯|会议|社交", "聊天会议"), G("影音|视频|音频|录屏|图像|绘图|素材|动画", "影音创作"),
             G("办公|PDF|笔记|文献|写作|排版|学习|翻译|统计", "办公学习"), G("浏览器|下载|网盘|云盘|代理|传输|远程", "上网下载")
         };
+        static readonly KeyValuePair<Regex, string>[] byName = {
+            G("杀毒|安全卫士|防火墙|antivirus", "安全"), G("截图|录屏|剪辑|视频|音乐|播放器|图片|照片|photo|video|audio|player", "影音创作"),
+            G("PDF|笔记|文档|词典|翻译|阅读|office|note", "办公学习"), G("浏览器|下载|网盘|browser|download", "上网下载"),
+            G("聊天|会议|meeting|chat", "聊天会议"), G("驱动|运行库|driver|runtime|redistributable", "系统和驱动"), G("清理|压缩|转换|工具|管理器|tool|clean|convert|zip", "工具")
+        };
         static KeyValuePair<Regex, string> G(string re, string g) { return new KeyValuePair<Regex, string>(new Regex(re, RegexOptions.IgnoreCase), g); }
 
         static Dictionary<string, string> own;
@@ -47,6 +52,7 @@ namespace GeekCleaner
             string g;
             if (Own().TryGetValue(OwnKey(a), out g)) return g;
             foreach (var m in map) if (m.Key.IsMatch(a.Category)) return m.Value;
+            foreach (var m in byName) if (m.Key.IsMatch(a.Name + " " + a.Function)) return m.Value;     // 没有规则的程序，看名称和说明
             return "其他";
         }
 

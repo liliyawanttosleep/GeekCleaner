@@ -161,7 +161,28 @@ namespace GeekCleaner
         {
             if (prepared) return;
             Trace.Build(progress, ct);
+            NoteStartup();
             prepared = true;
+        }
+
+        const string Approved = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\";
+        readonly List<string> startNames = new List<string>();     // 主键|Run 或 Run32|名称
+
+        /// <summary>记下它的开机启动项名称：启动项删掉以后，Windows 还留着同名的开关记录，要一起清掉。</summary>
+        void NoteStartup()
+        {
+            if (!instSure) return;
+            foreach (string hive in new[] { "HKCU", "HKLM" })
+                foreach (string sub in new[] { "Run", "Run32" })
+                    try
+                    {
+                        using (var bk = OpenHive(hive))
+                        using (var k = bk.OpenSubKey((sub == "Run" ? "SOFTWARE\\" : "SOFTWARE\\WOW6432Node\\") + @"Microsoft\Windows\CurrentVersion\Run"))
+                            if (k != null)
+                                foreach (string n in k.GetValueNames())
+                                    if (Trace.Mentions(Convert.ToString(k.GetValue(n))) != null) startNames.Add(hive + "|" + sub + "|" + n);
+                    }
+                    catch { }
         }
 
         public IEnumerable<string> Terms { get { return terms; } }
@@ -256,6 +277,15 @@ namespace GeekCleaner
             ScanComponents();
             Lap("组件");
             ScanChanges();
+            NoteStartup();
+            foreach (string s in startNames.Distinct(StringComparer.OrdinalIgnoreCase))
+            {
+                string[] p = s.Split('|');
+                using (var bk = OpenHive(p[0]))
+                using (var k = bk.OpenSubKey(Approved + p[1]))
+                    if (k != null && k.GetValue(p[2]) != null)
+                        Add(new LeftoverItem { Kind = LeftKind.RegValue, Hive = p[0], KeyPath = Approved + p[1], ValueName = p[2], Detail = "开机启动的开关记录" });
+            }
             Lap("系统改动");
             ScanFiles();
             Lap("文件");

@@ -213,7 +213,7 @@ namespace GeekCleaner
         public long[] CatSize = new long[FileCats.Count], CatCount = new long[FileCats.Count];
         public long[] AgeSize = new long[5], AgeCount = new long[5];
         public long[] Area = new long[4];
-        public List<FileStat> Files = new List<FileStat>();     // 1 MB 以上的文件
+        public List<FileStat> Files = new List<FileStat>();     // 1 MB 以上的文件，以及全部个人文档
         public FNode Tree;
         public List<DiskStats> Parts = new List<DiskStats>();
         public DateTime When = DateTime.Now;
@@ -297,7 +297,7 @@ namespace GeekCleaner
     static class DiskScan
     {
         public const int TreeDepth = 6;
-        const long MinFile = 1L << 20;
+        public const long MinFile = 1L << 20;
         public static int Threads = Math.Max(2, Math.Min(12, System.Environment.ProcessorCount));
 
         class Job { public string Path; public FNode Node; public int Depth, Ctx, Area; public bool Game; public int Drive; }
@@ -391,6 +391,13 @@ namespace GeekCleaner
             return res;
         }
 
+        public static void Sort(FNode n)
+        {
+            if (n == null || n.Kids == null) return;
+            foreach (var k in n.Kids) Sort(k);
+            n.Kids.Sort((a, b) => b.Size.CompareTo(a.Size));
+        }
+
         static void Roll(FNode n)
         {
             if (n.Kids == null) return;
@@ -439,7 +446,7 @@ namespace GeekCleaner
                 st.CatSize[cat] += e.Size; st.CatCount[cat]++;
                 st.AgeSize[age] += e.Size; st.AgeCount[age]++;
                 st.Area[area] += e.Size;
-                if (e.Size >= MinFile)
+                if (e.Size >= MinFile || (cat == 3 && e.Size > 0 && (ctx == 2 || ctx == 0 && area == DiskStats.AUser && j.Area != DiskStats.AApp)))     // 文档不限大小，方便查找
                     st.Files.Add(new FileStat { Path = pre + e.Name, Size = e.Size, Modified = e.Modified, Cat = (byte)cat, Area = (byte)area, Ctx = (sbyte)ctx });
                 if (ctx >= 0 && !db) junk.Classify(pre + e.Name, e, ext, ctx);
             }

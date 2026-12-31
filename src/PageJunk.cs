@@ -311,7 +311,7 @@ namespace GeekCleaner
             var on = junk.SelectMany(c => c.Items).Where(i => i.Checked).ToList();
             if (on.Count == 0) return;
             int unsure = on.Count(i => i.Level == 2);
-            bool careful = on.Any(i => i.Level > 0);
+            bool careful = on.Any(i => i.Level > 0 && !Recoverable(i));     // 红色只用于不能恢复、又需要先看一眼的内容
             string text = CleanText(junk, i => i.Checked) + (unsure > 0 ? "\n\n其中 " + unsure + " 项无法判断是否重要，请确认你不再需要它们。" : "");
             if (Dlg.Ask(this, "清理 " + OverviewView.Short(on.Sum(i => i.Size)) + "？", text, "清理", careful)) RunClean(junk, null);
         }
@@ -341,7 +341,7 @@ namespace GeekCleaner
             if (scan == null || gone.Count == 0) return;
             var set = new HashSet<string>(gone.Select(g => g.Key), StringComparer.OrdinalIgnoreCase);
             foreach (var c in scan.Junk) c.Items.RemoveAll(i => set.Contains(i.FsPath));
-            foreach (var d in scan.Drives) d.Forget(gone);
+            foreach (var d in scan.Drives) { d.Forget(gone); DiskScan.Sort(d.Tree); }
         }
     }
 }

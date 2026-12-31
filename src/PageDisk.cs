@@ -115,7 +115,7 @@ namespace GeekCleaner
             diskList.SetCount(0);
             diskList.FillColumn = -1;
             diskList.Columns.Clear();
-            diskList.Columns.Add(m == 0 ? "文件夹" : m == 1 ? "文件（1 MB 以上）" : "建议", S(300));
+            diskList.Columns.Add(m == 0 ? "文件夹" : m == 1 ? "1 MB 以上的文件和全部文档" : "建议", S(300));
             if (m == 0) diskList.Columns.Add("占已用", S(76), HorizontalAlignment.Right);
             else diskList.Columns.Add(m == 1 ? "类型" : "把握", S(92));
             diskList.Columns.Add("大小", S(96), HorizontalAlignment.Right);

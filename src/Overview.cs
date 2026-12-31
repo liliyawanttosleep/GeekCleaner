@@ -143,6 +143,22 @@ namespace GeekCleaner
         /// 驱动、安全软件和代理工具本来就会这样做，不列出。
         /// </summary>
         /// <summary>{ 程序（找不到归属时为 null）, 文件, 原因 }</summary>
+        /// <summary>这个文件是哪个程序放的：在同一家公司的程序里逐个追查，只有一个能对上时才算。</summary>
+        static AppEntry OwnerOf(string path, List<AppEntry> apps)
+        {
+            string co = Sys.Company(path);
+            var hit = new List<AppEntry>();
+            foreach (var a in apps.Where(x => x.Kind != AppKind.Store && x.InstallLocation != null && (co.Length == 0 ? x.Importance >= 2 : Sys.SameCompany(co, x.Publisher))).Take(12))
+                try
+                {
+                    var s = new LeftoverScanner(a);
+                    s.Prepare(null, CancellationToken.None);
+                    if (s.Trace.Has(path)) hit.Add(a);
+                }
+                catch { }
+            return hit.Count == 1 ? hit[0] : null;
+        }
+
         public static List<Tuple<AppEntry, string, string>> Suspects(List<AppEntry> apps)
         {
             var res = new List<Tuple<AppEntry, string, string>>();
@@ -154,8 +170,10 @@ namespace GeekCleaner
                 if (a != null && (a.Importance == 0 || Regex.IsMatch(a.Category, "安全|代理|驱动|硬件|开发|系统"))) return;
                 // 找不到属于哪个程序：有有效签名的和 Windows 自己的文件不报
                 if (a == null && (!File.Exists(path) || Util.IsUnder(path, win) || Sys.IsSigned(path))) return;
+                if (a == null) a = OwnerOf(path, apps);
                 if (seen.Add(a != null ? a.Name : path)) res.Add(Tuple.Create(a, path, why));
             };
+            Sys.ForgetAuto();
             foreach (var kv in Sys.AutoTargets(CancellationToken.None))
                 if (Regex.IsMatch(kv.Value, "劫持|注入|WMI")) hit(kv.Key, kv.Value);
             int port = Sys.LocalProxyPort(), pid = port > 0 ? Sys.ListenerPid(port) : 0;
@@ -314,16 +332,24 @@ namespace GeekCleaner
             pageHome.Controls.Add(homeHead);
         }
 
-        void ToggleScan() { if (scanning) scanCts.Cancel(); else RunScan(); }
+        void ToggleScan() { if (scanning) scanCts.Cancel(); else { LoadPc(); RunScan(); } }
+
+        bool pcLoading;
 
         async void LoadPc()
         {
+            if (pcLoading) return;
+            pcLoading = true;
             var now = apps;
             var info = await Task.Run(() => PcInfo.Read(now));
             pc = info;
             UpdateHome();
             var sus = await Task.Run(() => { try { return PcInfo.Suspects(now); } catch { return new List<Tuple<AppEntry, string, string>>(); } });
             suspects = sus;
+            foreach (var a in now) { var s = sus.FirstOrDefault(x => x.Item1 == a); a.Suspect = s == null ? null : "可疑：" + s.Item3; }
+            foreach (ListViewItem li in lv.Items) li.SubItems[4].Text = ((AppEntry)li.Tag).ImportanceText;
+            lv.Invalidate();
+            pcLoading = false;
             UpdateHome();
         }
 
@@ -388,7 +414,7 @@ namespace GeekCleaner
             if (scan == null) { homeHead.Set("还没有检查磁盘", "", scanNote.Length > 0 ? scanNote : "检查后告诉你空间用在哪里、哪些可以清理。"); return; }
             var per = scan.Drives.Select(d => new KeyValuePair<string, long>(d.Root, SafeSize(d.Root))).Where(k => k.Value >= (10L << 20)).ToList();
             long all = per.Sum(k => k.Value);
-            if (all == 0) { homeHead.Set("磁盘很干净", "", "没有值得清理的缓存和临时文件。"); return; }
+            if (all == 0) { homeHead.Set("没有要清的垃圾", "", GainRows().Count > 1 ? "下面这些还能腾出空间，看一眼再决定。" : "没有值得清理的缓存和临时文件。"); return; }
             string what = "都是临时文件、缓存和旧日志，清掉不影响使用。";
             homeHead.Set((per.Count == 1 ? per[0].Key.TrimEnd('\\', ':') + " 盘" : "") + "可以放心腾出", OverviewView.Short(all),
                 per.Count == 1 ? what : string.Join("，", per.Select(k => k.Key.TrimEnd('\\', ':') + " 盘 " + OverviewView.Short(k.Value)).ToArray()) + "。" + what);

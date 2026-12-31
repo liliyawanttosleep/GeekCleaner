@@ -293,6 +293,8 @@ namespace GeekCleaner
                 AddContents(c, dl, 24 * 60, "*.exe");
                 AddContents(c, dl, 24 * 60, "*.msi");
                 AddContents(c, dl, 24 * 60, "*.iso");
+                string sorted = Path.Combine(dl, "安装包");     // 「整理文件」归好类的安装包
+                foreach (string p in new[] { "*.exe", "*.msi", "*.iso" }) AddContents(c, sorted, 24 * 60, p);
 
                 c = Cat("旧的 Windows", "删除后不能退回旧版本", 2);
                 c.NoQuarantine = true;
@@ -426,7 +428,7 @@ namespace GeekCleaner
             else if (bak)
             {
                 if (ageH < 24 * 30) return;
-                if (ctx != 0) AddItem(cKeep, path, f.Size, f.Later, 3, where); else AddItem(cBak, path, f.Size, f.Later, 2, "旧备份");
+                if (ctx != 0) AddItem(cKeep, path, f.Size, f.Modified, 3, where); else AddItem(cBak, path, f.Size, f.Modified, 2, "旧备份");
             }
             else if (ctx != 1)
                 AddItem(cBig, path, f.Size, f.Later, 3, VDisk.Contains(ext) ? "虚拟机磁盘，删除会丢失里面的全部内容" : where.Length > 0 ? where : "大文件");
