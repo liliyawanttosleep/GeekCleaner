@@ -174,7 +174,8 @@ namespace GeekCleaner
                 int n = (int)(k & Keys.KeyCode) - (int)Keys.D1;
                 if (n >= 0 && n < pages.Length) { Go(n); return true; }
             }
-            SearchBox box = p == PApps ? search : p == PJunk ? junkSearch : p == PDisk ? diskSearch : p == PStart ? startSearch : null;
+            bool onResult = p == PApps && result != null;
+            SearchBox box = onResult ? null : p == PApps ? search : p == PJunk ? junkSearch : p == PDisk ? diskSearch : p == PStart ? startSearch : null;
             if (k == (Keys.Control | Keys.F) && box != null) { box.Box.Focus(); box.Box.SelectAll(); return true; }
             if (k == Keys.F5)
             {
@@ -185,7 +186,7 @@ namespace GeekCleaner
             {
                 if (isBusy) { cts.Cancel(); return true; }
                 if (box != null && box.Box.Text.Length > 0) { box.Box.Text = ""; return true; }
-                if (p == PApps && result != null) { CloseResult(); return true; }
+                if (onResult) { CloseResult(); return true; }
             }
             return base.ProcessCmdKey(ref msg, k);
         }
@@ -936,7 +937,7 @@ namespace GeekCleaner
         void BuildResult()
         {
             resHead = new PageHead("", "");
-            var ok = Action("完成", null, 1, delegate { CloseResult(); }, null);
+            var ok = resOk = Action("完成", null, 1, delegate { CloseResult(); }, null);
             resUndo = Action("全部恢复", null, 0, delegate { UndoResult(); }, null);
             resHead.Buttons(ok, resUndo);
             resView.Keep = delegate(LeftoverItem it) { result.Ask.Remove(it); result.Kept++; ShowResult(result); };
@@ -945,6 +946,8 @@ namespace GeekCleaner
             pageResult.Controls.Add(resView);
             pageResult.Controls.Add(resHead);
         }
+
+        Btn resOk;
 
         void ShowResult(ClearResult r)
         {
@@ -961,13 +964,14 @@ namespace GeekCleaner
             resView.Rebuild();
             if (side.Selected != PApps) side.Selected = PApps;
             ShowPage(PApps);
+            resOk.Focus();
         }
 
         void CloseResult()
         {
             if (result == null) return;
             result = null;
-            if (side.Selected == PApps) ShowPage(PApps);
+            if (side.Selected == PApps) { ShowPage(PApps); lv.Focus(); }
         }
 
         async void RemoveAsked(LeftoverItem it)

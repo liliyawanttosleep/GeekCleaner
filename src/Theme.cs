@@ -686,6 +686,12 @@ namespace GeekCleaner
                     try { var top = TopItem; if (top != null && top.Index > 0) { keepTop = top.Index; EnsureVisible(0); } } catch { }
             }
         }
+        /// <summary>重新显示时再画一次，空列表不会露出系统画的列分隔线。</summary>
+        protected override void OnVisibleChanged(EventArgs e)
+        {
+            base.OnVisibleChanged(e);
+            if (Visible && IsHandleCreated) BeginInvoke((Action)Invalidate);
+        }
         protected override void OnClientSizeChanged(EventArgs e) { base.OnClientSizeChanged(e); Fit(); }
         protected override void OnColumnWidthChanged(ColumnWidthChangedEventArgs e) { base.OnColumnWidthChanged(e); Fit(); }
 

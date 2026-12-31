@@ -227,7 +227,7 @@ int n = items.Count(i => i.Checked);
                 Line(g, x, y, w);
                 y += S(8);
                 int bw = Data.Erased ? 0 : Button(g, "现在永久抹除", 0, x + w, y + S(18), Erase);
-                Txt(g, Data.Erased ? "已永久抹除，没有留下备份。" : "备份" + (Data.Done.Sum(d => Math.Max(0, d.Size)) >= 1 << 20 ? "占用 " + Util.FormatSize(Data.Done.Sum(d => Math.Max(0, d.Size))) + "，" : "") + Quarantine.RetainDays + " 天后自动删除。在此之前可以全部恢复。", Theme.Ui, Theme.Sub, x, y, w - bw - S(12), S(36));
+                Txt(g, Data.Erased ? "已永久抹除，没有留下备份。" : "备份" + (Data.Done.Sum(d => Math.Max(0, d.Size)) >= 1 << 20 ? "占用 " + Util.FormatSize(Data.Done.Sum(d => Math.Max(0, d.Size))) + "，" : " ") + Quarantine.RetainDays + " 天后自动删除。在此之前可以全部恢复。", Theme.Ui, Theme.Sub, x, y, w - bw - S(12), S(36));
                 y += S(44);
             }
             return y + S(12);
