@@ -15,7 +15,7 @@ Single `.exe`, no installer, no dependencies beyond the .NET Framework 4.x that 
 - **Cleaning** — three tiers: safe, take a look, your call. Only safe items are ticked by default.
 - **Space** — by type, by age, by folder; click through to the actual files.
 - **Organize files** — sort loose files by type, content or year; find duplicates; move old large files to another drive. You see the plan first, nothing is overwritten, everything can be undone.
-- **Startup and default apps** — reversible switches, and one place to choose which program opens which file.
+- **Startup and default apps** — reversible switches, a view-only list of third-party background services, and one place to choose which program opens which file.
 - **Quarantine** — removed files stay restorable for 7 days, as a batch or one by one.
 - **No collateral damage** — game libraries, system folders and other programs' folders are protected; an item that cannot be backed up is not deleted.
 
