@@ -329,7 +329,7 @@ namespace GeekCleaner
                 res.Drives.Add(st);
             }
 
-            rep("正在检查缓存和临时文件", 0);
+            rep(L.T("正在检查缓存和临时文件"), 0);
             var junk = new JunkScanner();
             junk.Begin(roots, s => rep(s, 0), ct);
 

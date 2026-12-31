@@ -38,12 +38,16 @@ namespace GeekCleaner
 
         public void Set(string t, string a, string l)
         {
-            title = t; accent = a ?? ""; lead = l ?? "";
+            title = L.Fix(t); accent = L.Fix(a ?? ""); lead = L.Fix(l ?? "");
             AccessibleName = title + accent;
             Invalidate();
         }
 
         public string Lead { get { return lead; } set { lead = value ?? ""; Invalidate(); } }
+
+        Control corner;
+        /// <summary>标题文字右边的小按钮（“这页怎么用”）。</summary>
+        public void Corner(Control c) { corner = c; Controls.Add(c); c.Size = new Size(Theme.S(28), Theme.S(28)); c.TabIndex = 99; Invalidate(); }
 
         /// <summary>从右往左排列。</summary>
         public void Buttons(params Control[] cs)
@@ -81,9 +85,16 @@ namespace GeekCleaner
             g.Clear(BackColor);
             const TextFormatFlags fl = TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis;
             int x = Theme.S(28), w = Math.Max(10, edge - x - Theme.S(8));
+            if (corner != null && Shown(corner)) w -= Theme.S(34);
             int tw = Math.Min(w, TextRenderer.MeasureText(g, title, Theme.Title, Size.Empty, fl & ~TextFormatFlags.EndEllipsis).Width);
             TextRenderer.DrawText(g, title, Theme.Title, new Rectangle(x, Theme.S(18), tw + 2, Theme.S(36)), Theme.Text, fl);
             if (accent.Length > 0) TextRenderer.DrawText(g, accent, Theme.Title, new Rectangle(x + tw + Theme.S(7), Theme.S(18), Math.Max(1, w - tw), Theme.S(36)), AccentColor, fl);
+            if (corner != null && Shown(corner))
+            {
+                int aw = accent.Length == 0 ? 0 : Theme.S(7) + TextRenderer.MeasureText(g, accent, Theme.Title, Size.Empty, fl & ~TextFormatFlags.EndEllipsis).Width;
+                var at = new Point(Math.Min(x + tw + aw + Theme.S(6), x + w), Theme.S(23));
+                if (corner.Location != at) corner.Location = at;
+            }
             TextRenderer.DrawText(g, lead, Theme.Ui, new Rectangle(x + 1, Theme.S(54), w, Theme.S(22)), Theme.Sub, fl);
         }
     }
@@ -108,10 +119,12 @@ namespace GeekCleaner
 
             int w = Theme.S(520), pad = Theme.S(26), tw = w - 2 * pad;
             const TextFormatFlags fl = TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix | TextFormatFlags.TextBoxControl;
-            text = (text ?? "").Replace("\r\n", "\n").Trim().Replace("\n", "\r\n");
+            title = L.Fix(title);
+            Text = title;
+            text = L.Fix(text ?? "").Replace("\r\n", "\n").Trim().Replace("\n", "\r\n");
             int th = TextRenderer.MeasureText(text, Theme.Ui, new Size(tw - Theme.S(6), 0), fl).Height + Theme.S(6);
             int max = Theme.S(380);
-            var head = new Label { Text = title, Font = new Font("Microsoft YaHei UI", 12.5f, FontStyle.Bold), AutoSize = false, AutoEllipsis = true, UseMnemonic = false, Bounds = new Rectangle(pad, Theme.S(20), tw, Theme.S(30)) };
+            var head = new Label { Text = title, Font = Theme.Head, AutoSize = false, AutoEllipsis = true, UseMnemonic = false, Bounds = new Rectangle(pad, Theme.S(20), tw, Theme.S(30)) };
             Controls.Add(head);
             int y = Theme.S(58);
             if (th <= max)
@@ -148,8 +161,60 @@ namespace GeekCleaner
             using (var d = new Dlg(title, text, buttons, danger ? 2 : 1, danger ? 0 : buttons.Length - 1)) { d.ShowDialog(owner); return d.result; }
         }
 
-        public static bool Ask(IWin32Window owner, string title, string text, string ok, bool danger) { return Choose(owner, title, text, danger, "取消", ok) == 1; }
-        public static void Info(IWin32Window owner, string title, string text) { Choose(owner, title, text, false, "知道了"); }
+        public static bool Ask(IWin32Window owner, string title, string text, string ok, bool danger) { return Choose(owner, title, text, danger, L.T("取消"), ok) == 1; }
+        public static void Info(IWin32Window owner, string title, string text) { Choose(owner, title, text, false, L.T("知道了")); }
+    }
+
+    /// <summary>可以点的路径：“全部 › C 盘 › Users › Lin”。放不下时省略中间几级。</summary>
+    class Crumbs : Flat
+    {
+        string[] parts = new string[0];
+        Action<int> go;
+        readonly List<KeyValuePair<Rectangle, int>> zones = new List<KeyValuePair<Rectangle, int>>();
+        int hot = -1;
+
+        /// <summary>click 为 null 时只是一行说明文字。</summary>
+        public void Set(string[] p, Action<int> click) { parts = p; go = click; hot = -1; AccessibleName = string.Join(" › ", p); Invalidate(); }
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            base.OnMouseMove(e);
+            int h = -1;
+            foreach (var z in zones) if (z.Key.Contains(e.Location)) h = z.Value;
+            if (h == hot) return;
+            hot = h;
+            Cursor = h >= 0 ? Cursors.Hand : Cursors.Default;
+            Invalidate();
+        }
+        protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); hot = -1; Invalidate(); }
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            base.OnMouseDown(e);
+            foreach (var z in zones) if (z.Key.Contains(e.Location)) { go(z.Value); return; }
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            g.Clear(ParentBg);
+            zones.Clear();
+            const TextFormatFlags fl = TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter;
+            if (go == null) { TextRenderer.DrawText(g, L.Fix(string.Join("", parts)), Theme.Ui, new Rectangle(0, 0, Width, Height), Theme.Sub, fl | TextFormatFlags.EndEllipsis); return; }
+            var w = parts.Select(p => TextRenderer.MeasureText(g, p, Theme.Ui, Size.Empty, fl).Width).ToArray();
+            int sep = Theme.S(22), from = 1;
+            while (from < parts.Length - 1 && w[0] + w.Skip(from).Sum() + sep * (parts.Length - from + 1) > Width) from++;
+            int x = 0;
+            for (int i = 0; i < parts.Length; i++)
+            {
+                if (i > 0 && i < from) { if (i == from - 1) { TextRenderer.DrawText(g, "› …", Theme.Ui, new Rectangle(x, 0, sep + Theme.S(10), Height), Theme.Sub, fl | TextFormatFlags.HorizontalCenter); x += sep + Theme.S(10); } continue; }
+                if (i > 0) { TextRenderer.DrawText(g, "›", Theme.Ui, new Rectangle(x, 0, sep, Height), Theme.Sub, fl | TextFormatFlags.HorizontalCenter); x += sep; }
+                bool last = i == parts.Length - 1;
+                var r = new Rectangle(x, 0, Math.Min(w[i] + 2, Math.Max(1, Width - x)), Height);
+                if (!last) zones.Add(new KeyValuePair<Rectangle, int>(r, i));
+                TextRenderer.DrawText(g, parts[i], last ? Theme.UiBold : Theme.Ui, last ? new Rectangle(x, 0, Width - x, Height) : r, last ? Theme.Text : i == hot ? Theme.Accent : Theme.Accent2, fl | TextFormatFlags.EndEllipsis);
+                x += r.Width;
+            }
+        }
     }
 
     /// <summary>概况页和结果页用的滚动容器：自己画内容，按钮是真正的控件（可以用键盘）。</summary>
@@ -221,8 +286,9 @@ namespace GeekCleaner
             return w;
         }
 
-        protected static void Txt(Graphics g, string t, Font f, Color c, int x, int y, int w, int h) { if (g != null && w > 0) TextRenderer.DrawText(g, t, f, new Rectangle(x + (int)g.Transform.OffsetX, y + (int)g.Transform.OffsetY, w, h), c, Fl); }
-        protected static void TxtR(Graphics g, string t, Font f, Color c, int right, int y, int w, int h) { if (g != null && w > 0) TextRenderer.DrawText(g, t, f, new Rectangle(right - w + (int)g.Transform.OffsetX, y + (int)g.Transform.OffsetY, w, h), c, Fl | TextFormatFlags.Right); }
+        protected static void Txt(Graphics g, string t, Font f, Color c, int x, int y, int w, int h) { if (g != null && w > 0) TextRenderer.DrawText(g, L.Fix(t), f, new Rectangle(x + (int)g.Transform.OffsetX, y + (int)g.Transform.OffsetY, w, h), c, Fl); }
+        protected static void Center(Graphics g, string t, Font f, Color c, int x, int y, int w, int h) { TextRenderer.DrawText(g, t, f, new Rectangle(x + (int)g.Transform.OffsetX, y + (int)g.Transform.OffsetY, w, h), c, (Fl & ~TextFormatFlags.EndEllipsis) | TextFormatFlags.HorizontalCenter); }
+        protected static void TxtR(Graphics g, string t, Font f, Color c, int right, int y, int w, int h) { if (g != null && w > 0) TextRenderer.DrawText(g, L.Fix(t), f, new Rectangle(right - w + (int)g.Transform.OffsetX, y + (int)g.Transform.OffsetY, w, h), c, Fl | TextFormatFlags.Right); }
         protected static void Line(Graphics g, int x, int y, int w) { if (g != null) using (var p = new Pen(Theme.Border)) g.DrawLine(p, x, y, x + w, y); }
         protected static int Measure(string t, Font f) { return TextRenderer.MeasureText(t, f, Size.Empty, TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix).Width; }
     }

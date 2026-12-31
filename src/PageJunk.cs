@@ -15,7 +15,8 @@ namespace GeekCleaner
     {
         readonly Panel pageJunk = new Panel();
         PageHead junkHead;
-        Btn junkClean, junkScan;
+        Btn junkClean, junkScan, junkNext;
+        static readonly string[] LevelTips = { L.T("删了不影响使用"), L.T("可能还用得到"), L.T("你自己的文件和备份") };
         readonly ListBox catList = new ListBox();
         readonly DarkList fileList = new DarkList();
         readonly Label catHint = new Label();
@@ -27,19 +28,21 @@ namespace GeekCleaner
         int junkSort = 2;
         bool junkAsc;
 
-        static readonly Color[] LevelColors = { Theme.Accent, Theme.Warn, Theme.Sub };
+        static Color[] LevelColors { get { return new[] { Theme.Accent, Theme.Warn, Theme.Sub }; } }
 
         void BuildJunk()
         {
-            junkHead = new PageHead("清理", "");
-            junkClean = Action("清理", null, 1, delegate { CleanJunk(); }, null);
-            junkScan = new Btn("重新检查", null, 0);
+            junkHead = new PageHead(L.T("清理垃圾"), "");
+            junkClean = Action(L.T("清理"), null, 1, delegate { CleanJunk(); }, null);
+            junkScan = new Btn(L.T("重新检查"), null, 0);
             junkScan.Click += delegate { ToggleScan(); };
             var more = More(
-                "只选放心清理的", (Action)delegate { CheckLevel(0); },
-                "全不选", (Action)delegate { CheckLevel(-1); },
-                "打开隔离区", (Action)delegate { Go(PQuar); });
-            junkHead.Buttons(junkClean, more, junkScan);
+                L.T("只选放心清理的"), (Action)delegate { CheckLevel(0); },
+                L.T("全不选"), (Action)delegate { CheckLevel(-1); },
+                L.T("打开恢复区"), (Action)delegate { Go(PQuar); });
+            junkNext = new Btn(L.T("回首页看下一步"), null, 1);
+            junkNext.Click += delegate { Go(PHome); };
+            junkHead.Buttons(junkClean, junkNext, more, junkScan);
 
             var bar = new Panel { Dock = DockStyle.Top, Height = S(42), BackColor = Theme.Bg };
             int x = S(28);
@@ -51,7 +54,7 @@ namespace GeekCleaner
             catList.IntegralHeight = false;
             catList.Dock = DockStyle.Left;
             catList.Width = S(300);
-            catList.MeasureItem += delegate(object o, MeasureItemEventArgs e) { e.ItemHeight = e.Index >= 0 && catList.Items[e.Index] is string ? S(36) : S(42); };
+            catList.MeasureItem += delegate(object o, MeasureItemEventArgs e) { e.ItemHeight = e.Index >= 0 && catList.Items[e.Index] is string ? S(38) : S(42); };
             catList.DrawItem += DrawCat;
             catList.HandleCreated += delegate { Theme.DarkScroll(catList); };
             int lastIdx = -1;
@@ -74,9 +77,9 @@ namespace GeekCleaner
             fileList.VirtualMode = true;
             fileList.MultiSelect = true;
             fileList.RowHeight(S(48));
-            fileList.Columns.Add("文件", S(400));
-            fileList.Columns.Add("多久没用", S(96), HorizontalAlignment.Right);
-            fileList.Columns.Add("大小", S(96), HorizontalAlignment.Right);
+            fileList.Columns.Add(L.T("文件"), S(400));
+            fileList.Columns.Add(L.T("多久没用"), S(96), HorizontalAlignment.Right);
+            fileList.Columns.Add(L.T("大小"), S(96), HorizontalAlignment.Right);
             fileList.FillColumn = 0;
             fileList.SortColumn = 2;
             fileList.SortAsc = false;
@@ -84,7 +87,7 @@ namespace GeekCleaner
             {
                 JunkItem it = e.ItemIndex < junkView.Count ? junkView[e.ItemIndex] : new JunkItem { FsPath = "" };
                 int d = it.IdleDays;
-                e.Item = new ListViewItem(new[] { it.RecycleDrive != null ? it.FsPath : NameOf(it.FsPath), d < 0 ? "" : d == 0 ? "今天用过" : JunkItem.Ago(d), Util.FormatSize(it.Size) });
+                e.Item = new ListViewItem(new[] { it.RecycleDrive != null ? it.FsPath : NameOf(it.FsPath), d < 0 ? "" : d == 0 ? L.T("今天用过") : JunkItem.Ago(d), Util.FormatSize(it.Size) });
                 e.Item.Tag = it;
             };
             fileList.SubGetter = li => { var it = (JunkItem)li.Tag; return it.RecycleDrive != null ? it.Why : FolderOf(it.FsPath) + (curCat != null && it.Why.Length > 0 && it.Why != curCat.Hint ? "  ·  " + it.Why : ""); };
@@ -99,11 +102,11 @@ namespace GeekCleaner
                 FillJunkFiles();
             };
             fileList.ContextMenuStrip = PopMenu(() => !isBusy && fileList.SelectedIndices.Count > 0,
-                "勾选", (Action)delegate { CheckSelected(true); },
-                "取消勾选", (Action)delegate { CheckSelected(false); },
-                "打开所在位置", (Action)RevealJunk);
+                L.T("勾选"), (Action)delegate { CheckSelected(true); },
+                L.T("取消勾选"), (Action)delegate { CheckSelected(false); },
+                L.T("打开所在位置"), (Action)RevealJunk);
 
-            junkSearch = new SearchBox("搜索文件名");
+            junkSearch = new SearchBox(L.T("搜索文件名"));
             junkSearch.Width = S(210);
             junkSearch.List = fileList;
             junkSearch.Box.TextChanged += delegate { FillJunkFiles(); };
@@ -184,8 +187,10 @@ namespace GeekCleaner
             if (head != null)
             {
                 int lv = Array.IndexOf(JunkItem.LevelNames, head);
-                TextRenderer.DrawText(g, head, Theme.Small, new Rectangle(r.X + S(8), r.Y + S(8), S(150), r.Height - S(8)), LevelColors[lv], fl);
-                TextRenderer.DrawText(g, OverviewView.Short(junk.Where(c => c.Level == lv).Sum(c => c.Total)), Theme.Small, new Rectangle(r.Right - S(112), r.Y + S(8), S(100), r.Height - S(8)), Theme.Sub, fl | TextFormatFlags.Right);
+                int hw = TextRenderer.MeasureText(g, head, Theme.UiBold, Size.Empty, fl & ~TextFormatFlags.EndEllipsis).Width + S(8);
+                TextRenderer.DrawText(g, head, Theme.UiBold, new Rectangle(r.X + S(8), r.Y + S(8), hw, r.Height - S(8)), LevelColors[lv], fl);
+                TextRenderer.DrawText(g, LevelTips[lv], Theme.Small, new Rectangle(r.X + S(8) + hw, r.Y + S(9), r.Width - hw - S(92), r.Height - S(8)), Theme.Sub, fl);
+                TextRenderer.DrawText(g, OverviewView.Short(junk.Where(c => c.Level == lv).Sum(c => c.Total)), Theme.Small, new Rectangle(r.Right - S(88), r.Y + S(8), S(76), r.Height - S(8)), Theme.Sub, fl | TextFormatFlags.Right);
                 return;
             }
             var cat = (JunkCategory)catList.Items[e.Index];
@@ -204,7 +209,7 @@ namespace GeekCleaner
         void ShowCategory(JunkCategory c)
         {
             curCat = c;
-            catHint.Text = c == null ? "" : (c.Level == 0 || c.NoQuarantine ? "永久删除。" : Quarantine.RetainDays + " 天内可恢复。") + c.Hint + (c.Hint.Length > 0 ? "。" : "");
+            catHint.Text = c == null ? "" : (c.Level == 0 || c.NoQuarantine ? L.T("永久删除。") : L.F("{0} 天内可恢复。", Quarantine.RetainDays)) + c.Hint + (c.Hint.Length > 0 ? (L.En ? "." : L.T("。")) : "");
             FillJunkFiles();
         }
 
@@ -216,7 +221,7 @@ namespace GeekCleaner
             v = junkSort == 0 ? v.OrderBy(i => NameOf(i.FsPath), StringComparer.CurrentCultureIgnoreCase) : junkSort == 1 ? v.OrderBy(i => i.IdleDays) : v.OrderBy(i => i.Size);
             junkView = v.ToList();
             if (!junkAsc) junkView.Reverse();
-            fileList.EmptyText = q.Length > 0 && curCat != null ? "没有匹配的文件" : scanning || scan == null ? "" : junk.Count == 0 ? "没有需要清理的内容" : "";
+            fileList.EmptyText = q.Length > 0 && curCat != null ? L.T("没有匹配的文件") : scanning || scan == null ? "" : junk.Count == 0 ? L.T("没有需要清理的内容") : "";
             fileList.SetCount(junkView.Count);
             fileList.Fit();
         }
@@ -259,21 +264,22 @@ namespace GeekCleaner
             var on = junk.SelectMany(c => c.Items).Where(i => i.Checked).ToList();
             long size = on.Sum(i => i.Size);
             junkHead.Toggle(junkClean, !scanning && on.Count > 0);
-            if (scanning) { junkHead.Set("正在检查磁盘", scanPct > 0 ? scanPct + "%" : "", Checking); return; }
-            if (scan == null) { junkHead.Set("还没有检查磁盘", "", scanNote.Length > 0 ? scanNote : "点「检查」找出可以清理的文件。"); return; }
+            junkHead.Toggle(junkNext, !scanning && on.Count == 0 && cleaned != null);
+            if (scanning) { junkHead.Set(L.T("正在检查磁盘"), scanPct > 0 ? scanPct + "%" : "", Checking); return; }
+            if (scan == null) { junkHead.Set(L.T("还没有检查磁盘"), "", scanNote.Length > 0 ? scanNote : L.T("点「检查」找出可以清理的文件。")); return; }
             if (cleaned != null)
             {
-                string t = cleaned.Quarantined > 0 ? "另有 " + OverviewView.Short(cleaned.Quarantined) + " 放进隔离区，" + Quarantine.RetainDays + " 天后自动释放。" : "";
-                if (cleaned.Failed.Count > 0) t += cleaned.Failed.Count + " 个文件正在使用，已跳过。";
-                junkHead.Set(cleaned.Freed == 0 && cleaned.Quarantined > 0 ? "已移入隔离区" : "已清理", OverviewView.Short(cleaned.Freed == 0 && cleaned.Quarantined > 0 ? cleaned.Quarantined : cleaned.Freed),
-                    cleaned.Freed == 0 && cleaned.Quarantined > 0 ? "7 天内可以恢复，之后自动释放空间。" : t);
+                string t = cleaned.Quarantined > 0 ? L.F("另有 {0} 移到恢复区，{1} 天后自动释放。", OverviewView.Short(cleaned.Quarantined), Quarantine.RetainDays) : "";
+                if (cleaned.Failed.Count > 0) t += L.F("{0} 个文件正在使用，已跳过。", cleaned.Failed.Count);
+                junkHead.Set(cleaned.Freed == 0 && cleaned.Quarantined > 0 ? L.T("已移到恢复区") : L.T("已清理"), OverviewView.Short(cleaned.Freed == 0 && cleaned.Quarantined > 0 ? cleaned.Quarantined : cleaned.Freed),
+                    cleaned.Freed == 0 && cleaned.Quarantined > 0 ? L.F("{0} 天内可以恢复，之后自动释放空间。", Quarantine.RetainDays) : t);
                 return;
             }
-            if (on.Count == 0) { junkHead.Set(junk.Count == 0 ? "没有要清的垃圾" : "还没有选择", "", junk.Count == 0 ? "没有需要清理的内容。" : "勾选左边的分类，或右边的单个文件。"); return; }
+            if (on.Count == 0) { junkHead.Set(junk.Count == 0 ? L.T("没有要清的垃圾") : L.T("还没有选择"), "", junk.Count == 0 ? L.T("没有需要清理的内容。") : L.T("勾选左边的分类，或右边的单个文件。")); return; }
             long back = on.Where(Recoverable).Sum(i => i.Size);
-            junkHead.Set("已选", OverviewView.Short(size), back == 0 ? "都会永久删除。" : back == size ? "先进隔离区，" + Quarantine.RetainDays + " 天内可恢复。"
-                : OverviewView.Short(size - back) + " 永久删除，" + OverviewView.Short(back) + " 先进隔离区、" + Quarantine.RetainDays + " 天内可恢复。");
-            junkClean.Say("清理 " + OverviewView.Short(size));
+            junkHead.Set(L.T("已选"), OverviewView.Short(size), back == 0 ? L.T("都会永久删除。") : back == size ? L.F("先移到恢复区，{0} 天内可恢复。", Quarantine.RetainDays)
+                : L.F("{0} 永久删除，{1} 先移到恢复区、{2} 天内可恢复。", OverviewView.Short(size - back), OverviewView.Short(back), Quarantine.RetainDays));
+            junkClean.Say(L.F("清理 {0}", OverviewView.Short(size)));
         }
 
         static bool Recoverable(JunkItem i) { return i.Risk >= 2 && !i.NoQuarantine; }
@@ -283,7 +289,7 @@ namespace GeekCleaner
         {
             if (scan == null) return;
             var safe = scan.Junk.Where(c => c.Level == 0 && c.Items.Count > 0).ToList();
-            int k = Dlg.Choose(this, "清理 " + OverviewView.Short(safe.Sum(c => c.Total)) + "？", CleanText(safe, i => true), false, "看看有哪些", "取消", "清理");
+            int k = Dlg.Choose(this, L.F("清理 {0}？", OverviewView.Short(safe.Sum(c => c.Total))), CleanText(safe, i => true), false, L.T("看看有哪些"), L.T("取消"), L.T("清理"));
             if (k == 0) { Go(PJunk); return; }
             if (k != 2) return;
             Go(PJunk);
@@ -301,10 +307,10 @@ namespace GeekCleaner
             {
                 var it = c.Items.Where(on).ToList();
                 if (it.Count == 0) continue;
-                (Recoverable(it[0]) ? back : gone).Add("· " + c.Name + "　" + it.Count + " 项，" + OverviewView.Short(it.Sum(i => i.Size)) + (c.Level == 2 && it.Count <= 8 ? "：" + string.Join("、", it.Take(4).Select(i => NameOf(i.FsPath)).ToArray()) + (it.Count > 4 ? " 等" : "") : ""));
+                (Recoverable(it[0]) ? back : gone).Add(L.F("· {0}　{1}{2}", c.Name, L.F(L.T("{0} 项，{1}"), it.Count, OverviewView.Short(it.Sum(i => i.Size))), (c.Level == 2 && it.Count <= 8 ? (L.En ? ": " : L.T("：")) + string.Join(L.Comma, it.Take(4).Select(i => NameOf(i.FsPath)).ToArray()) + (it.Count > 4 ? L.T(" 等") : "") : "")));
             }
-            return (gone.Count > 0 ? "永久删除，不能恢复：\n" + string.Join("\n", gone) : "") + (gone.Count > 0 && back.Count > 0 ? "\n\n" : "") +
-                   (back.Count > 0 ? "先进隔离区，" + Quarantine.RetainDays + " 天内可恢复：\n" + string.Join("\n", back) : "");
+            return (gone.Count > 0 ? L.F("永久删除，不能恢复：\n{0}", string.Join("\n", gone)) : "") + (gone.Count > 0 && back.Count > 0 ? "\n\n" : "") +
+                   (back.Count > 0 ? L.F("先移到恢复区，{0} 天内可恢复：\n", Quarantine.RetainDays) + string.Join("\n", back) : "");
         }
 
         void CleanJunk()
@@ -313,13 +319,13 @@ namespace GeekCleaner
             if (on.Count == 0) return;
             int unsure = on.Count(i => i.Level == 2);
             bool careful = on.Any(i => i.Level > 0 && !Recoverable(i));     // 红色只用于不能恢复、又需要先看一眼的内容
-            string text = CleanText(junk, i => i.Checked) + (unsure > 0 ? "\n\n其中 " + unsure + " 项无法判断是否重要，请确认你不再需要它们。" : "");
-            if (Dlg.Ask(this, "清理 " + OverviewView.Short(on.Sum(i => i.Size)) + "？", text, "清理", careful)) RunClean(junk, null);
+            string text = CleanText(junk, i => i.Checked) + (unsure > 0 ? L.F("\n\n其中 {0} 项无法判断是否重要，请确认你不再需要它们。", unsure) : "");
+            if (Dlg.Ask(this, L.F("清理 {0}？", OverviewView.Short(on.Sum(i => i.Size))), text, L.T("清理"), careful)) RunClean(junk, null);
         }
 
         async void RunClean(List<JunkCategory> list, List<JunkItem> restoreChecks)
         {
-            SetBusy(true, "正在清理…");
+            Change(L.T("正在清理…"));
             CancellationToken tk = cts.Token;
             // 清理会改写分类里的列表，所以交给它一份副本，回来后按“已经不在原处”的路径更新
             var copy = list.Select(c => c.On(null)).ToList();
@@ -330,9 +336,12 @@ namespace GeekCleaner
             catch (Exception ex) { err = ex.Message; }
             if (restoreChecks != null) foreach (var i in restoreChecks) i.Checked = true;
             SetBusy(false, "");
-            if (r == null) { Dlg.Info(this, "清理没有完成", err); RunScan(); return; }
+            if (r == null) { Dlg.Info(this, L.T("清理没有完成"), err); RunScan(); return; }
             Forget(r.Gone.Where(size.ContainsKey).Select(p => new KeyValuePair<string, long>(p, size[p])).ToList());
             cleaned = r;
+            quarBytes += r.Quarantined;
+            stepDone[restoreChecks != null ? "junk" : "look"] = L.F("已清理 {0}", OverviewView.Short(r.Freed + r.Quarantined));
+            if (SafeSize(null) < (10L << 20) && !stepDone.ContainsKey("junk")) stepDone["junk"] = L.F("已清理 {0}", OverviewView.Short(r.Freed));
             ScanChanged();
         }
 

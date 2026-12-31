@@ -31,14 +31,14 @@ namespace GeekCleaner
             {
                 switch (Source)
                 {
-                    case StartSource.RunUser: return "登录时";
-                    case StartSource.RunMachine: return "登录时，所有用户";
-                    case StartSource.RunMachine32: return "登录时，所有用户";
-                    case StartSource.FolderUser: return "启动文件夹";
-                    case StartSource.FolderCommon: return "启动文件夹，所有用户";
-                    case StartSource.Task: return "计划任务";
-                    case StartSource.Store: return "商店应用";
-                    case StartSource.Service: return "开机时，后台服务";
+                    case StartSource.RunUser: return L.T("登录时");
+                    case StartSource.RunMachine: return L.T("登录时，所有用户");
+                    case StartSource.RunMachine32: return L.T("登录时，所有用户");
+                    case StartSource.FolderUser: return L.T("启动文件夹");
+                    case StartSource.FolderCommon: return L.T("启动文件夹，所有用户");
+                    case StartSource.Task: return L.T("计划任务");
+                    case StartSource.Store: return L.T("商店应用");
+                    case StartSource.Service: return L.T("开机时，后台服务");
                     default: return "";
                 }
             }
@@ -47,7 +47,7 @@ namespace GeekCleaner
         /// <summary>后台服务和驱动：只列出来，不在这里改。</summary>
         public bool IsService { get { return Source == StartSource.Service; } }
 
-        public string StateText { get { return Candidate ? "未启动" : Missing ? "已失效" : Enabled ? "开机启动" : "已禁用"; } }
+        public string StateText { get { return Candidate ? L.T("未启动") : Missing ? L.T("已失效") : Enabled ? L.T("开机启动") : L.T("已禁用"); } }
     }
 
     /// <summary>
@@ -90,7 +90,7 @@ namespace GeekCleaner
                 if (it.App == null && !it.Keep && !it.Missing && !it.AddedByUs && !it.Locked && it.Publisher.Length > 0 && apps != null)
                 {
                     var s = apps.FirstOrDefault(x => x.Suspect != null && string.Equals(x.Publisher, it.Publisher, StringComparison.OrdinalIgnoreCase));
-                    if (s != null) it.Advice = "和可疑的「" + s.Name + "」同一家公司";
+                    if (s != null) it.Advice = L.F("和可疑的「{0}」同一家公司", s.Name);
                 }
             }
 
@@ -388,16 +388,16 @@ namespace GeekCleaner
                 it.Missing = true;
 
             if (it.Candidate) { it.Advice = ""; return; }
-            if (it.Missing) { it.Advice = "程序已不存在，可以删除"; it.Keep = false; return; }
+            if (it.Missing) { it.Advice = L.T("程序已不存在，可以删除"); it.Keep = false; return; }
             string cat = a != null ? a.Category : "";
             if ((a != null && a.Importance == 0) || KeepCat.IsMatch(cat ?? "") || KeepName.IsMatch(it.Name + " " + it.Command + " " + it.Publisher))
             {
                 it.Keep = true;
-                it.Advice = "建议保留：驱动、安全、输入或同步";
+                it.Advice = L.T("建议保留：驱动、安全、输入或同步");
             }
-            else if (it.AddedByUs) it.Advice = "你在这里加的";
-            else if (it.Locked) it.Advice = "由系统策略控制，不能改";
-            else it.Advice = a != null && a.Suspect != null ? "可疑，建议卸载这个程序" : it.Hidden ? "伪装成系统任务，建议关掉" : it.IsService ? (a != null ? "卸载「" + a.Name + "」时一起移除" : it.Hidden ? "在系统目录里但没有签名，请留意" : "") : it.Enabled ? "可以关掉" : "";
+            else if (it.AddedByUs) it.Advice = L.T("你在这里加的");
+            else if (it.Locked) it.Advice = L.T("由系统策略控制，不能改");
+            else it.Advice = a != null && a.Suspect != null ? L.T("可疑，建议卸载这个程序") : it.Hidden ? L.T("伪装成系统任务，建议关掉") : it.IsService ? (a != null ? L.F("卸载「{0}」时一起移除", a.Name) : it.Hidden ? L.T("在系统目录里但没有签名，请留意") : "") : it.Enabled ? L.T("可以关掉") : "";
         }
 
         // ------------------------------------------------------------------
@@ -432,33 +432,33 @@ namespace GeekCleaner
                     case StartSource.Task:
                         {
                             int rc = Util.RunWait("schtasks.exe", "/Change /TN \"" + it.TaskPath + "\" " + (on ? "/ENABLE" : "/DISABLE"), true);
-                            if (rc != 0) return "计划任务修改失败（代码 " + rc + "，可能需要管理员权限）。";
+                            if (rc != 0) return L.F("计划任务修改失败（代码 {0}，可能需要管理员权限）。", rc);
                             break;
                         }
                     case StartSource.Store:
-                        if (it.Locked) return "这一项由系统策略控制，不能修改。";
+                        if (it.Locked) return L.T("这一项由系统策略控制，不能修改。");
                         using (var k = Registry.CurrentUser.OpenSubKey(it.StoreKey, true))
                         {
-                            if (k == null) return "找不到这个商店应用的启动任务。";
+                            if (k == null) return L.T("找不到这个商店应用的启动任务。");
                             k.SetValue("State", on ? 2 : 1, RegistryValueKind.DWord);
                         }
                         it.StoreState = on ? 2 : 1;
                         break;
-                    default: return "不支持的启动项类型。";
+                    default: return L.T("不支持的启动项类型。");
                 }
                 it.Enabled = on;
                 Describe(it);
                 return null;
             }
-            catch (UnauthorizedAccessException) { return "没有权限修改（所有用户的启动项需要以管理员身份运行 GeekCleaner）。"; }
-            catch (System.Security.SecurityException) { return "没有权限修改（所有用户的启动项需要以管理员身份运行 GeekCleaner）。"; }
+            catch (UnauthorizedAccessException) { return L.T("没有权限修改（所有用户的启动项需要以管理员身份运行 GeekCleaner）。"); }
+            catch (System.Security.SecurityException) { return L.T("没有权限修改（所有用户的启动项需要以管理员身份运行 GeekCleaner）。"); }
             catch (Exception ex) { return ex.Message; }
         }
 
         /// <summary>把一个程序加入当前用户的开机启动（Run 键）。</summary>
         public static string Add(StartupItem c)
         {
-            if (c.Exe == null || !File.Exists(c.Exe)) return "找不到程序文件。";
+            if (c.Exe == null || !File.Exists(c.Exe)) return L.T("找不到程序文件。");
             try
             {
                 string name = Regex.Replace(c.Name, @"[\\/:*?""<>|]", " ").Trim();
@@ -505,7 +505,7 @@ namespace GeekCleaner
         /// <summary>删除失效的启动项（目标程序已不存在）。先放进隔离区，可以恢复。</summary>
         public static string DeleteMissing(StartupItem it)
         {
-            if (!it.Missing) return "只能删除已失效的启动项；正常的请用取消勾选来禁用。";
+            if (!it.Missing) return L.T("只能删除已失效的启动项；正常的请用取消勾选来禁用。");
             try
             {
                 switch (it.Source)
@@ -516,24 +516,24 @@ namespace GeekCleaner
                         {
                             var v = new LeftoverItem { Kind = LeftKind.RegValue, Hive = it.Source == StartSource.RunUser ? "HKCU" : "HKLM", ValueName = it.ValueName,
                                 KeyPath = "SOFTWARE" + (it.Source == StartSource.RunMachine32 ? Run32Key : RunKey).Substring(8) };
-                            var d = Remover.Delete(new List<LeftoverItem> { v }, "启动项 " + it.Name, null, System.Threading.CancellationToken.None);
+                            var d = Remover.Delete(new List<LeftoverItem> { v }, L.F("启动项 {0}", it.Name), null, System.Threading.CancellationToken.None);
                             return d.Reasons.Count > 0 ? d.Reasons.Values.First() : null;
                         }
                     case StartSource.FolderUser:
                     case StartSource.FolderCommon:
                         if (it.LnkPath != null && File.Exists(it.LnkPath))
                         {
-                            var q = Quarantine.Begin("启动项 " + it.Name);
-                            if (!q.Move(it.LnkPath, 0)) return "无法移走快捷方式。";
+                            var q = Quarantine.Begin(L.F("启动项 {0}", it.Name));
+                            if (!q.Move(it.LnkPath, 0)) return L.T("无法移走快捷方式。");
                             q.Finish(null);
                         }
                         return null;
                     case StartSource.Task:
                         {
-                            var r = Remover.Delete(new List<LeftoverItem> { new LeftoverItem { Kind = LeftKind.Task, FsPath = it.TaskPath } }, "启动项 " + it.Name, null, System.Threading.CancellationToken.None);
+                            var r = Remover.Delete(new List<LeftoverItem> { new LeftoverItem { Kind = LeftKind.Task, FsPath = it.TaskPath } }, L.F("启动项 {0}", it.Name), null, System.Threading.CancellationToken.None);
                             return r.Reasons.Count > 0 ? r.Reasons.Values.First() : null;
                         }
-                    default: return "这种启动项请在对应的程序或任务计划程序里删除。";
+                    default: return L.T("这种启动项请在对应的程序或任务计划程序里删除。");
                 }
             }
             catch (Exception ex) { return ex.Message; }

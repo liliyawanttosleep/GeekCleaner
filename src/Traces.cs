@@ -66,7 +66,7 @@ namespace GeekCleaner
         {
             Owned.Clear(); Why.Clear(); Weak.Clear();
             if (main == null || !Directory.Exists(main)) return;
-            if (progress != null) progress("正在查找隐藏组件…");
+            if (progress != null) progress(L.T("正在查找隐藏组件…"));
 
             string exe = MainExe();
             if (exe != null) Company = Sys.Company(exe);
@@ -81,7 +81,7 @@ namespace GeekCleaner
             int port = Sys.LocalProxyPort();
 
             var cand = Sys.AutoTargets(ct);
-            foreach (var p in procs) if (p.Path != null) Sys.Put(cand, p.Path, "正在运行");
+            foreach (var p in procs) if (p.Path != null) Sys.Put(cand, p.Path, L.T("正在运行"));
             // 找到一个隐藏组件后，它又可能牵出别的，所以最多追三轮
             for (int round = 0; round < 3; round++)
             {
@@ -95,9 +95,9 @@ namespace GeekCleaner
                     if (s >= need)
                     {
                         string unit = Unit(kv.Key);
-                        if (!Owned.Contains(unit, StringComparer.OrdinalIgnoreCase)) { Owned.Add(unit); Why[unit] = kv.Value + "；" + why; more = true; }
+                        if (!Owned.Contains(unit, StringComparer.OrdinalIgnoreCase)) { Owned.Add(unit); Why[unit] = L.F("{0}；{1}", kv.Value, why); more = true; }
                     }
-                    else if (s > 0 && s == need - 1) Weak[kv.Key] = kv.Value + "；" + why;
+                    else if (s > 0 && s == need - 1) Weak[kv.Key] = L.F("{0}；{1}", kv.Value, why);
                 }
                 if (!more) break;
             }
@@ -205,29 +205,29 @@ namespace GeekCleaner
             string name = Path.GetFileName(path), stem = Path.GetFileNameWithoutExtension(path).ToLowerInvariant();
             string dirName = Path.GetFileName(Path.GetDirectoryName(path) ?? "");
             bool named = HasWord(name) || (!inWin && HasWord(dirName));
-            if (named) { s++; r.Add("名称与它一致"); }
+            if (named) { s++; r.Add(L.T("名称与它一致")); }
             bool refd = InBlobs(blobs, dirName + "\\" + name) || (inWin && name.Length >= 8 && InBlobs(blobs, name));
             // “bin\python.exe” 这种到处都有的位置，程序里提到它不算有力证据
-            if (refd) { s += LeftoverScanner.IsGeneric(dirName) ? 1 : 2; r.Add("它的程序文件里写着这个位置"); }
-            if (Company.Length > 0 && !BigVendors.Contains(Sys.Fold(Company)) && Sys.SameCompany(Company, Sys.Company(path))) { s++; r.Add("同一家公司"); }
+            if (refd) { s += LeftoverScanner.IsGeneric(dirName) ? 1 : 2; r.Add(L.T("它的程序文件里写着这个位置")); }
+            if (Company.Length > 0 && !BigVendors.Contains(Sys.Fold(Company)) && Sys.SameCompany(Company, Sys.Company(path))) { s++; r.Add(L.T("同一家公司")); }
             if (s == 0 && !inWin) return 0;   // 只有时间、缩写相近，或只是被它启动过，都不足以怀疑
-            if (StartedByIt(path)) { s++; r.Add("由它启动"); }
+            if (StartedByIt(path)) { s++; r.Add(L.T("由它启动")); }
             DateTime t = DateTime.MinValue;
             try { t = File.GetCreationTime(path); } catch { }
-            if (born.Any(b => Math.Abs((b - t).TotalMinutes) <= 3)) { s++; r.Add("与它同时装入"); }
-            if (initials.Any(i => stem.StartsWith(i))) { s++; r.Add("名称是它的缩写"); }
+            if (born.Any(b => Math.Abs((b - t).TotalMinutes) <= 3)) { s++; r.Add(L.T("与它同时装入")); }
+            if (initials.Any(i => stem.StartsWith(i))) { s++; r.Add(L.T("名称是它的缩写")); }
             if (inWin)
             {
                 if (s == 0) return 0;
-                s++; r.Add("系统目录里没有签名的文件");
+                s++; r.Add(L.T("系统目录里没有签名的文件"));
             }
             // 同公司的其他软件也在用的公共组件：只提示，不默认清除
             foreach (var o in Guard.KnownApps)
             {
                 if (s < need || o == App || o.InstallLocation == null || o.LocationGuessed || !Sys.SameCompany(o.Publisher, App.Publisher)) continue;
-                if (UsedBy(o, dirName + "\\" + name)) { s = need - 1; r.Add("「" + o.Name + "」也在用"); }
+                if (UsedBy(o, dirName + "\\" + name)) { s = need - 1; r.Add(L.F("「{0}」也在用", o.Name)); }
             }
-            why = string.Join("、", r);
+            why = string.Join(L.T("、"), r);
             return s;
         }
 
@@ -318,7 +318,7 @@ namespace GeekCleaner
         {
             string old;
             if (!d.TryGetValue(path, out old)) d[path] = src;
-            else if (!old.Contains(src)) d[path] = old + "、" + src;
+            else if (!old.Contains(src)) d[path] = L.F("{0}、{1}", old, src);
         }
 
         // ---------------- 进程 ----------------
@@ -505,19 +505,19 @@ namespace GeekCleaner
                 {
                     foreach (string p in new[] { "SOFTWARE\\", "SOFTWARE\\WOW6432Node\\" })
                         foreach (string r in new[] { "Run", "RunOnce", @"Policies\Explorer\Run" })
-                            Values(bk, p + cv + r, null, d, "登录时启动");
-                    Values(bk, nt + "Winlogon", new[] { "Shell", "Userinit", "Taskman" }, d, "登录时启动");
-                    Values(bk, nt + "Windows", new[] { "AppInit_DLLs", "Load", "Run" }, d, "注入其他程序");
+                            Values(bk, p + cv + r, null, d, L.T("登录时启动"));
+                    Values(bk, nt + "Winlogon", new[] { "Shell", "Userinit", "Taskman" }, d, L.T("登录时启动"));
+                    Values(bk, nt + "Windows", new[] { "AppInit_DLLs", "Load", "Run" }, d, L.T("注入其他程序"));
                     foreach (string x in new[] { "Image File Execution Options", "SilentProcessExit" })
-                        Subs(bk, nt + x, k => (k.GetValue("Debugger") as string ?? "") + " " + (k.GetValue("MonitorProcess") as string ?? "") + " " + (k.GetValue("VerifierDlls") as string ?? ""), d, "劫持其他程序启动", ct);
-                    if (hive == "HKLM") Subs(bk, @"SYSTEM\CurrentControlSet\Services", ServiceCommand, d, "系统服务", ct);
+                        Subs(bk, nt + x, k => (k.GetValue("Debugger") as string ?? "") + " " + (k.GetValue("MonitorProcess") as string ?? "") + " " + (k.GetValue("VerifierDlls") as string ?? ""), d, L.T("劫持其他程序启动"), ct);
+                    if (hive == "HKLM") Subs(bk, @"SYSTEM\CurrentControlSet\Services", ServiceCommand, d, L.T("系统服务"), ct);
                 }
             foreach (string f in TaskFiles())
             {
                 ct.ThrowIfCancellationRequested();
-                try { if (new FileInfo(f).Length < 1024 * 1024) AddFrom(d, File.ReadAllText(f), "计划任务"); } catch { }
+                try { if (new FileInfo(f).Length < 1024 * 1024) AddFrom(d, File.ReadAllText(f), L.T("计划任务")); } catch { }
             }
-            foreach (var w in WmiConsumers()) AddFrom(d, w.Command, "WMI 自启动");
+            foreach (var w in WmiConsumers()) AddFrom(d, w.Command, L.T("WMI 自启动"));
             return d;
         }
 

@@ -49,26 +49,26 @@ namespace GeekCleaner
 
         void BuildStart()
         {
-            startHead = new PageHead("开机启动", "");
-            startSearch = new SearchBox("搜索名称、用途或公司");
+            startHead = new PageHead(L.T("开机启动"), "");
+            startSearch = new SearchBox(L.T("搜索名称、用途或公司"));
             startSearch.Width = S(210);
             startSearch.List = startList;
             startSearch.Box.TextChanged += delegate { FillStart(); };
-            startClear = Action("删除失效项", null, 1, delegate { DeleteMissingStart(); }, "要启动的程序已经不存在；删除前先备份");
+            startClear = Action(L.T("删除失效项"), null, 1, delegate { DeleteMissingStart(); }, L.T("要启动的程序已经不存在；删除前先备份"));
             var more = More(
-                "重新读取\tF5", (Action)LoadStart,
-                "打开任务管理器", (Action)delegate { try { Process.Start("taskmgr.exe", "/0 /startup"); } catch { } });
+                L.T("重新读取\tF5"), (Action)LoadStart,
+                L.T("打开任务管理器"), (Action)delegate { try { Process.Start("taskmgr.exe", "/0 /startup"); } catch { } });
             startHead.Buttons(startClear, more, startSearch);
             startHead.Toggle(startClear, false);
 
             startList.Dock = DockStyle.Fill;
             startList.RowHeight(S(46));
-            startList.Columns.Add("程序", S(330));
-            startList.Columns.Add("状态", S(92));
-            startList.Columns.Add("启动方式", S(150));
-            startList.Columns.Add("建议", S(230));
+            startList.Columns.Add(L.T("程序"), S(330));
+            startList.Columns.Add(L.T("状态"), S(92));
+            startList.Columns.Add(L.T("启动方式"), S(150));
+            startList.Columns.Add(L.T("建议"), S(230));
             startList.FillColumn = 0;
-            startList.EmptyText = "正在读取…";
+            startList.EmptyText = L.T("正在读取…");
             startList.HeaderGetter = li => li.Tag as string;
             startList.SubGetter = li => { var it = li.Tag as StartupItem; return it == null ? null : (it.App != null && !it.Candidate && it.App.Name != it.Name ? it.Name + "  ·  " : "") + (it.Function.Length > 0 ? it.Function : it.Publisher.Length > 0 ? it.Publisher : it.Command); };
             startList.CheckGetter = li => { var it = li.Tag as StartupItem; return it != null && !it.Candidate && it.Enabled && !it.Missing; };
@@ -95,9 +95,9 @@ namespace GeekCleaner
             startList.DoubleClick += delegate { var it = SelStart(); if (it != null) ToggleStart(it); };
 
             startList.ContextMenuStrip = PopMenu(() => SelStart() != null,
-                "打开或关闭开机启动", (Action)delegate { ToggleStart(SelStart()); },
-                "打开所在位置", (Action)delegate { var it = SelStart(); Reveal(it.LnkPath ?? it.Exe); },
-                "在网上搜索", (Action)delegate { Open("https://www.bing.com/search?q=" + Uri.EscapeDataString(SelStart().Name + " 开机启动")); });
+                L.T("打开或关闭开机启动"), (Action)delegate { ToggleStart(SelStart()); },
+                L.T("打开所在位置"), (Action)delegate { var it = SelStart(); Reveal(it.LnkPath ?? it.Exe); },
+                L.T("在网上搜索"), (Action)delegate { Open("https://www.bing.com/search?q=" + Uri.EscapeDataString(L.F("{0} 开机启动", SelStart().Name))); });
 
             var wrap = Wrap();
             wrap.Controls.Add(startList);
@@ -127,7 +127,7 @@ namespace GeekCleaner
                     return l;
                 });
             }
-            catch (Exception ex) { startLoading = false; status.Text = "读取开机启动项失败：" + ex.Message; return; }
+            catch (Exception ex) { startLoading = false; status.Text = L.F("读取开机启动项失败：{0}", ex.Message); return; }
             startLoading = false;
             if (g != startGen) return;
             startItems = list;
@@ -143,14 +143,14 @@ namespace GeekCleaner
             var cand = startItems.Where(i => i.Candidate && ok(i)).OrderBy(i => i.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
             startList.BeginUpdate();
             startList.Items.Clear();
-            if (on.Count > 0) startList.Items.Add(new ListViewItem(new[] { "", "", "", "" }) { Tag = "已登记的启动项  ·  " + on.Count + " 个" });
+            if (on.Count > 0) startList.Items.Add(new ListViewItem(new[] { "", "", "", "" }) { Tag = L.F("已登记的启动项  ·  {0} 个", on.Count) });
             foreach (var it in on) startList.Items.Add(StartRow(it));
-            if (svc.Count > 0) startList.Items.Add(new ListViewItem(new[] { "", "", "", "" }) { Tag = "后台服务和驱动  ·  " + svc.Count + " 个" });
+            if (svc.Count > 0) startList.Items.Add(new ListViewItem(new[] { "", "", "", "" }) { Tag = L.F("后台服务和驱动  ·  {0} 个", svc.Count) });
             foreach (var it in svc) startList.Items.Add(StartRow(it));
-            if (cand.Count > 0) startList.Items.Add(new ListViewItem(new[] { "", "", "", "" }) { Tag = "其他程序，勾选后开机启动  ·  " + cand.Count + " 个" });
+            if (cand.Count > 0) startList.Items.Add(new ListViewItem(new[] { "", "", "", "" }) { Tag = L.F("其他程序，勾选后开机启动  ·  {0} 个", cand.Count) });
             foreach (var it in cand) startList.Items.Add(StartRow(it));
             startList.EndUpdate();
-            startList.EmptyText = "没有匹配的程序";
+            startList.EmptyText = L.T("没有匹配的程序");
             startList.Fit();
             UpdateStartHead();
         }
@@ -159,7 +159,7 @@ namespace GeekCleaner
         {
             int on = startItems.Count(i => !i.Candidate && !i.IsService && i.Enabled && !i.Missing), off = startItems.Count(i => !i.Candidate && !i.Enabled && !i.Missing);
             int miss = startItems.Count(i => i.Missing), can = startItems.Count(i => !i.Candidate && !i.IsService && i.Enabled && !i.Missing && !i.Keep && !i.Locked);
-            startHead.Set("开机时会运行", on + " 个程序", (can > 0 ? "其中 " + can + " 个可以关掉。" : "") + "已禁用 " + off + " 个" + (miss > 0 ? "，失效 " + miss + " 个" : "") + "。取消勾选就不再开机启动，随时可以勾回来。");
+            startHead.Set(L.T("开机时会运行"), L.F("{0} 个程序", on), L.F("{0}已禁用 {1} 个{2}。取消勾选就不再开机启动，随时可以勾回来。", (can > 0 ? L.F("其中 {0} 个可以关掉。", can) : ""), off, (miss > 0 ? L.F("，失效 {0} 个", miss) : "")));
             startHead.Toggle(startClear, miss > 0);
         }
 
@@ -172,30 +172,30 @@ namespace GeekCleaner
             if (startLoading) return;
             string err;
             string act;
-            if (it.Missing) { status.Text = "「" + it.Name + "」要启动的程序已不存在，请用「删除失效项」。"; return; }
+            if (it.Missing) { status.Text = L.F("「{0}」要启动的程序已不存在，请用「删除失效项」。", it.Name); return; }
             if (it.IsService)
             {
-                if (Dlg.Ask(this, "在 Windows 服务里更改", "「" + it.Name + "」是后台服务。直接关掉可能让它的程序不能用；不需要这个程序时，卸载会把服务一起移除。", "打开 Windows 服务", false)) Open("services.msc");
+                if (Dlg.Ask(this, L.T("在 Windows 服务里更改"), L.F("「{0}」是后台服务。直接关掉可能让它的程序不能用；不需要这个程序时，卸载会把服务一起移除。", it.Name), L.T("打开 Windows 服务"), false)) Open("services.msc");
                 return;
             }
             if (it.Candidate)
             {
                 err = StartupManager.Add(it);
-                act = "已加入开机启动：" + it.Name;
+                act = L.F("已加入开机启动：{0}", it.Name);
             }
             else if (it.Enabled)
             {
-                if (it.Keep && !Dlg.Ask(this, "不让「" + it.Name + "」开机启动？", "它是驱动、安全、输入或同步类组件，关掉后相关功能可能要手动打开才能用。随时可以勾回来。", "关掉", true)) return;
+                if (it.Keep && !Dlg.Ask(this, L.F("不让「{0}」开机启动？", it.Name), L.T("它是驱动、安全、输入或同步类组件，关掉后相关功能可能要手动打开才能用。随时可以勾回来。"), L.T("关掉"), true)) return;
                 bool ours = it.AddedByUs;
                 err = StartupManager.SetEnabled(it, false);
-                act = ours ? "已移除：" + it.Name : "已禁用：" + it.Name;
+                act = ours ? L.F("已移除：{0}", it.Name) : L.F("已禁用：{0}", it.Name);
             }
             else
             {
                 err = StartupManager.SetEnabled(it, true);
-                act = "已恢复开机启动：" + it.Name;
+                act = L.F("已恢复开机启动：{0}", it.Name);
             }
-            if (err != null) { Dlg.Info(this, "没有修改", err); return; }
+            if (err != null) { Dlg.Info(this, L.T("没有修改"), err); return; }
             // 只更新这一行，不重新排序：行留在原处，方便马上改回来
             foreach (ListViewItem li in startList.Items)
                 if (li.Tag == it) { string[] c = StartCells(it); for (int i = 0; i < c.Length; i++) li.SubItems[i].Text = c[i]; }
@@ -208,16 +208,16 @@ namespace GeekCleaner
         {
             var miss = startItems.Where(i => i.Missing).ToList();
             if (miss.Count == 0) return;
-            if (!Dlg.Ask(this, "删除 " + miss.Count + " 个失效的启动项？", string.Join("\n", miss.Take(10).Select(i => "· " + i.Name + "　" + i.Command).ToArray()) + (miss.Count > 10 ? "\n· …" : "") + "\n\n要启动的程序已经不存在。删除后可以在隔离区恢复。", "删除", false)) return;
+            if (!Dlg.Ask(this, L.F("删除 {0} 个失效的启动项？", miss.Count), L.F("{0}\n\n要启动的程序已经不存在。删除后可以在恢复区恢复。", string.Join("\n", miss.Take(10).Select(i => L.F("· {0}　{1}", i.Name, i.Command)).ToArray()) + (miss.Count > 10 ? "\n· …" : "")), L.T("删除"), false)) return;
             var failed = new List<string>();
             foreach (var i in miss)
             {
                 string e = StartupManager.DeleteMissing(i);
-                if (e != null) failed.Add(i.Name + "：" + e);
+                if (e != null) failed.Add(L.F("{0}：{1}", i.Name, e));
             }
             LoadStart();
-            if (failed.Count > 0) Dlg.Info(this, "有 " + failed.Count + " 个没有删除", string.Join("\n", failed));
-            else status.Text = "已删除 " + miss.Count + " 个失效的启动项。";
+            if (failed.Count > 0) Dlg.Info(this, L.F("有 {0} 个没有删除", failed.Count), string.Join("\n", failed));
+            else status.Text = L.F("已删除 {0} 个失效的启动项。", miss.Count);
         }
 
         // =====================================================================
@@ -226,24 +226,24 @@ namespace GeekCleaner
 
         void BuildAssoc()
         {
-            assocHead = new PageHead("默认应用", "左边选文件格式，右边选程序。");
-            var set = Action("设为默认", null, 1, delegate { ApplyAssoc(); }, null);
+            assocHead = new PageHead(L.T("默认应用"), L.T("左边选文件格式，右边选程序。"));
+            var set = Action(L.T("设为默认"), null, 1, delegate { ApplyAssoc(); }, null);
             set.Can = () => handList.SelectedIndices.Count > 0;
             set.Enabled = false;
-            var other = Action("其他程序…", null, 0, delegate { BrowseHandler(); }, "列表里没有时，手动选择 .exe");
+            var other = Action(L.T("其他程序…"), null, 0, delegate { BrowseHandler(); }, L.T("列表里没有时，手动选择 .exe"));
             var more = More(
-                "恢复上一次的程序", (Action)UndoAssoc,
-                "打开 Windows 设置", (Action)delegate { Open("ms-settings:defaultapps"); },
-                "重新读取\tF5", (Action)LoadAssoc);
+                L.T("恢复上一次的程序"), (Action)UndoAssoc,
+                L.T("打开 Windows 设置"), (Action)delegate { Open("ms-settings:defaultapps"); },
+                L.T("重新读取\tF5"), (Action)LoadAssoc);
             assocHead.Buttons(set, other, more);
 
             typeList.Dock = DockStyle.Fill;
             typeList.MultiSelect = true;
-            typeList.Columns.Add("格式", S(96));
-            typeList.Columns.Add("说明", S(180));
-            typeList.Columns.Add("现在用什么打开", S(230));
+            typeList.Columns.Add(L.T("格式"), S(96));
+            typeList.Columns.Add(L.T("说明"), S(180));
+            typeList.Columns.Add(L.T("现在用什么打开"), S(230));
             typeList.FillColumn = 1;
-            typeList.EmptyText = "正在读取…";
+            typeList.EmptyText = L.T("正在读取…");
             typeList.HeaderGetter = li => li.Tag as string;
             typeList.PillColor = (li, col) =>
             {
@@ -276,11 +276,11 @@ namespace GeekCleaner
             handTitle.Text = "";
 
             handList.Dock = DockStyle.Fill;
-            handList.Columns.Add("程序", S(230));
-            handList.Columns.Add("说明", S(104));
-            handList.Columns.Add("适用", S(56), HorizontalAlignment.Right);
+            handList.Columns.Add(L.T("程序"), S(230));
+            handList.Columns.Add(L.T("说明"), S(104));
+            handList.Columns.Add(L.T("适用"), S(72), HorizontalAlignment.Right);
             handList.FillColumn = 0;
-            handList.EmptyText = "先在左边选择文件格式";
+            handList.EmptyText = L.T("先在左边选择文件格式");
             handList.IconGetter = li =>
             {
                 var h = li.Tag as Handler;
@@ -291,7 +291,7 @@ namespace GeekCleaner
             {
                 var h = li.Tag as Handler;
                 if (h == null || col != 1) return Color.Empty;
-                return li.SubItems[1].Text == "当前默认" ? Theme.Accent : Color.Empty;
+                return li.SubItems[1].Text == L.T("当前默认") ? Theme.Accent : Color.Empty;
             };
             handList.DoubleClick += delegate { ApplyAssoc(); };
             handList.SelectedIndexChanged += delegate
@@ -333,7 +333,7 @@ namespace GeekCleaner
             types = list;
             FillTypes();
             int none = types.Count(t => t.CurName == null);
-            assocHead.Lead = "左边选文件格式，右边选程序。" + (none > 0 ? "有 " + none + " 种还没有默认程序。" : "");
+            assocHead.Lead = L.F("左边选文件格式，右边选程序。{0}", (none > 0 ? L.F("有 {0} 种还没有默认程序。", none) : ""));
         }
 
         void FillTypes()
@@ -349,14 +349,14 @@ namespace GeekCleaner
                     grp = t.Group;
                     typeList.Items.Add(new ListViewItem(new[] { "", "", "" }) { Tag = grp });
                 }
-                string cur = t.CurName ?? "未设置";
+                string cur = t.CurName ?? L.T("未设置");
                 if (Assoc.NeedsSettings(t)) cur += "  🔒";
                 var li = new ListViewItem(new[] { t.Ext, t.Desc, cur }) { Tag = t };
                 li.Selected = keep.Contains(t.Ext);
                 typeList.Items.Add(li);
             }
             typeList.EndUpdate();
-            typeList.EmptyText = "没有可显示的格式";
+            typeList.EmptyText = L.T("没有可显示的格式");
         }
 
         async void ShowHandlers()
@@ -370,7 +370,7 @@ namespace GeekCleaner
                 handTitle.Text = "";
                 return;
             }
-            handTitle.Text = "正在查找能打开 " + string.Join(" ", sel.Take(6).Select(t => t.Ext)) + (sel.Count > 6 ? " …" : "") + " 的程序…";
+            handTitle.Text = L.F("正在查找能打开 {0}{1} 的程序…", string.Join(" ", sel.Take(6).Select(t => t.Ext)), (sel.Count > 6 ? " …" : ""));
             var appsNow = apps;
             List<Handler> merged = await Task.Run(() =>
             {
@@ -408,20 +408,20 @@ namespace GeekCleaner
             handList.Items.Clear();
             foreach (var h in hands)
             {
-                string note = h.Exe != null && curExes.Contains(h.Exe) ? "当前默认" : h.Browsed ? "手动选择" : h.Reg != null || !h.NeedCreate ? "已登记" : "本机已安装";
+                string note = h.Exe != null && curExes.Contains(h.Exe) ? L.T("当前默认") : h.Browsed ? L.T("手动选择") : h.Reg != null || !h.NeedCreate ? L.T("已登记") : L.T("本机已安装");
                 int n = h.Known || h.Browsed ? sel.Count : h.Exts.Count;
                 var li = new ListViewItem(new[] { h.Name, note, n + "/" + sel.Count }) { Tag = h };
                 handList.Items.Add(li);
             }
             handList.EndUpdate();
-            handList.EmptyText = "没有找到，可以点「其他程序…」";
-            handTitle.Text = "能打开 " + string.Join(" ", sel.Take(6).Select(t => t.Ext)) + (sel.Count > 6 ? " 等 " + sel.Count + " 种格式" : "") + " 的程序（" + hands.Count + " 个）";
+            handList.EmptyText = L.T("没有找到，可以点「其他程序…」");
+            handTitle.Text = L.F("能打开 {0}{1} 的程序（{2} 个）", string.Join(" ", sel.Take(6).Select(t => t.Ext)), (sel.Count > 6 ? L.F(" 等 {0} 种格式", sel.Count) : ""), hands.Count);
         }
 
         void BrowseHandler()
         {
-            if (SelTypes().Count == 0) { Dlg.Info(this, "先选文件格式", "在左边点一种格式；点分组标题可以整组选中。"); return; }
-            using (var dlg = new OpenFileDialog { Filter = "程序 (*.exe)|*.exe", Title = "选择用来打开这些文件的程序" })
+            if (SelTypes().Count == 0) { Dlg.Info(this, L.T("先选文件格式"), L.T("在左边点一种格式；点分组标题可以整组选中。")); return; }
+            using (var dlg = new OpenFileDialog { Filter = L.T("程序 (*.exe)|*.exe"), Title = L.T("选择用来打开这些文件的程序") })
             {
                 if (dlg.ShowDialog(this) != DialogResult.OK) return;
                 var h = Assoc.FromExe(dlg.FileName);
@@ -438,10 +438,10 @@ namespace GeekCleaner
         {
             var sel = SelTypes();
             var h = handList.SelectedItems.Count == 1 ? handList.SelectedItems[0].Tag as Handler : null;
-            if (sel.Count == 0 || h == null) { Dlg.Info(this, "还没有选好", "在左边选文件格式，再在右边选一个程序。"); return; }
+            if (sel.Count == 0 || h == null) { Dlg.Info(this, L.T("还没有选好"), L.T("在左边选文件格式，再在右边选一个程序。")); return; }
             if (h.Exe == null && sel.Any(t => !h.Exts.Contains(t.Ext)))
             {
-                Dlg.Info(this, "「" + h.Name + "」打不开其中一些格式", "它是商店应用，只支持：" + string.Join(" ", h.Exts) + "。");
+                Dlg.Info(this, L.F("「{0}」打不开其中一些格式", h.Name), L.F("它是商店应用，只支持：{0}。", string.Join(" ", h.Exts)));
                 return;
             }
             // 可以随时恢复，不再单独确认；Windows 要用户确认的会在下一步说明
@@ -458,7 +458,7 @@ namespace GeekCleaner
                 }
                 plan.Add(Tuple.Create(t, use));
             }
-            RunAssoc(plan, "设为默认");
+            RunAssoc(plan, L.T("设为默认"));
         }
 
         /// <summary>
@@ -474,33 +474,33 @@ namespace GeekCleaner
             {
                 string e = Assoc.Set(p.Item1, p.Item2);
                 if (e == null) done.Add(p.Item1.Ext);
-                else if (e != Assoc.NeedConfirm) failed.Add(p.Item1.Ext + "：" + e);
+                else if (e != Assoc.NeedConfirm) failed.Add(L.F("{0}：{1}", p.Item1.Ext, e));
                 else confirm.Add(p);
             }
             if (confirm.Count > 0)
             {
                 // 按程序分组，每个程序打开它在 Windows 设置里的默认应用页
                 var pages = confirm.GroupBy(p => Assoc.SettingsUri(p.Item2)).ToList();
-                string names = string.Join("、", confirm.Select(p => p.Item2.Name).Distinct());
+                string names = string.Join(L.T("、"), confirm.Select(p => p.Item2.Name).Distinct());
                 string exts = string.Join(" ", confirm.Select(p => p.Item1.Ext));
                 foreach (var g in pages) try { Process.Start(g.Key); } catch { }
-                Dlg.Choose(this, "请在 Windows 设置里点一下", "Windows 规定默认程序要由你本人确认。「" + names + "」的设置页已经打开：\n\n· 有「设为默认值」就点它；\n· 没有就逐个点这些格式，选「" + names + "」：" + exts + "\n\n改好后点下面的按钮，会检查是否生效。", false, "改好了，检查");
+                Dlg.Choose(this, L.T("请在 Windows 设置里点一下"), L.F("Windows 规定默认程序要由你本人确认。「{0}」的设置页已经打开：\n\n· 有「设为默认值」就点它；\n· 没有就逐个点这些格式，选「{1}」：{2}\n\n改好后点下面的按钮，会检查是否生效。", names, names, exts), false, L.T("改好了，检查"));
                 foreach (var p in confirm)
                 {
                     if (Assoc.Effective(p.Item1, p.Item2, p.Item2.ProgId)) done.Add(p.Item1.Ext);
-                    else failed.Add(p.Item1.Ext + "：现在仍由「" + (p.Item1.CurName ?? "Windows 询问") + "」打开");
+                    else failed.Add(L.F("{0}：现在仍由「{1}」打开", p.Item1.Ext, (p.Item1.CurName ?? L.T("Windows 询问"))));
                 }
             }
             FillTypes();
             ShowHandlers();
-            status.Text = done.Count > 0 ? title + "：" + string.Join(" ", done) + " 已生效" : failed.Count > 0 ? "" : "没有修改";
-            if (failed.Count > 0) Dlg.Info(this, "有 " + failed.Count + " 种格式没有改成", string.Join("\n", failed));
+            status.Text = done.Count > 0 ? L.F("{0}：{1} 已生效", title, string.Join(" ", done)) : failed.Count > 0 ? "" : L.T("没有修改");
+            if (failed.Count > 0) Dlg.Info(this, L.F("有 {0} 种格式没有改成", failed.Count), string.Join("\n", failed));
         }
 
         void UndoAssoc()
         {
             var sel = SelTypes();
-            if (sel.Count == 0) { Dlg.Info(this, "先选文件格式", "在左边选择要恢复的格式。"); return; }
+            if (sel.Count == 0) { Dlg.Info(this, L.T("先选文件格式"), L.T("在左边选择要恢复的格式。")); return; }
             var plan = new List<Tuple<FileType, Handler>>();
             foreach (var t in sel)
             {
@@ -508,9 +508,9 @@ namespace GeekCleaner
                 var h = prev == null ? null : Assoc.HandlerFor(prev);
                 if (h != null) plan.Add(Tuple.Create(t, h));
             }
-            if (plan.Count == 0) { Dlg.Info(this, "不用恢复", "选中的格式没有在这里改过。"); return; }
-            if (!Dlg.Ask(this, "恢复成原来的程序？", string.Join("\n", plan.Select(p => "· " + p.Item1.Ext + "　" + p.Item2.Name).ToArray()), "恢复", false)) return;
-            RunAssoc(plan, "恢复上一次");
+            if (plan.Count == 0) { Dlg.Info(this, L.T("不用恢复"), L.T("选中的格式没有在这里改过。")); return; }
+            if (!Dlg.Ask(this, L.T("恢复成原来的程序？"), string.Join("\n", plan.Select(p => L.F("· {0}　{1}", p.Item1.Ext, p.Item2.Name)).ToArray()), L.T("恢复"), false)) return;
+            RunAssoc(plan, L.T("恢复上一次"));
         }
     }
 }

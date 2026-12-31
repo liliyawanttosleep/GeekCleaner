@@ -34,8 +34,8 @@ namespace GeekCleaner
         public bool DetailsLoaded;
 
         public string Suspect;                 // 劫持、注入等可疑行为；null 表示没有发现
-        public string ImportanceText { get { return Suspect != null ? "可疑" : Knowledge.LevelNames[Math.Max(0, Math.Min(3, Importance))]; } }
-        public string FunctionText { get { return Category.Length == 0 ? Function : Category + "｜" + Function; } }
+        public string ImportanceText { get { return Suspect != null ? L.T("可疑") : Knowledge.LevelNames[Math.Max(0, Math.Min(3, Importance))]; } }
+        public string FunctionText { get { return Category.Length == 0 ? Function : L.F("{0}｜{1}", Knowledge.Show(Category), Function); } }
 
         public int IdleDays { get { return LastUsed == DateTime.MinValue ? -1 : Math.Max(0, (int)(DateTime.Now - LastUsed).TotalDays); } }
 
@@ -44,11 +44,11 @@ namespace GeekCleaner
             get
             {
                 int d = IdleDays;
-                if (d < 0) return "无记录";
-                if (d == 0) return "今天";
-                if (d < 60) return d + " 天前";
-                if (d < 730) return (d / 30) + " 个月前";
-                return (d / 365) + " 年前";
+                if (d < 0) return L.T("无记录");
+                if (d == 0) return L.T("今天");
+                if (d < 60) return L.F("{0} 天前", d);
+                if (d < 730) return L.F("{0} 个月前", (d / 30));
+                return L.F("{0} 年前", (d / 365));
             }
         }
 
@@ -58,11 +58,11 @@ namespace GeekCleaner
             {
                 switch (Kind)
                 {
-                    case AppKind.Machine64: return "64 位";
-                    case AppKind.Machine32: return "32 位";
-                    case AppKind.User: return "当前用户";
-                    case AppKind.Portable: return "便携/未注册";
-                    default: return "商店应用";
+                    case AppKind.Machine64: return L.T("64 位");
+                    case AppKind.Machine32: return L.T("32 位");
+                    case AppKind.User: return L.T("当前用户");
+                    case AppKind.Portable: return L.T("便携/未注册");
+                    default: return L.T("商店应用");
                 }
             }
         }
@@ -99,7 +99,7 @@ namespace GeekCleaner
             a.Advice = 0; a.AdviceText = ""; a.AdviceWhy = "";
             if (KeepName.IsMatch(a.Name) || KeepPub.IsMatch(a.Publisher))
             {
-                a.Advice = 4; a.AdviceText = "驱动/运行库"; a.AdviceWhy = "属于驱动或运行库，其他程序可能依赖它，建议保留";
+                a.Advice = 4; a.AdviceText = L.T("驱动/运行库"); a.AdviceWhy = L.T("属于驱动或运行库，其他程序可能依赖它，建议保留");
                 return;
             }
             int d = a.IdleDays;
@@ -108,10 +108,10 @@ namespace GeekCleaner
             bool builtIn = a.Kind == AppKind.Store && a.Publisher.IndexOf("Microsoft", StringComparison.OrdinalIgnoreCase) >= 0;
             if (builtIn && d > 30) return;
             const long MB = 1024 * 1024;
-            if (d >= 180 && a.Size >= 500 * MB) { a.Advice = 1; a.AdviceText = "建议卸载"; a.AdviceWhy = "超过半年没有启动过，且占用空间较大"; }
-            else if (d >= 180) { a.Advice = 2; a.AdviceText = "可考虑卸载"; a.AdviceWhy = "超过半年没有启动过"; }
-            else if (d >= 90 && a.Size >= 1024 * MB) { a.Advice = 2; a.AdviceText = "可考虑卸载"; a.AdviceWhy = "三个月以上没有启动过，且占用超过 1 GB"; }
-            else if (d <= 30) { a.Advice = 3; a.AdviceText = "常用"; a.AdviceWhy = "最近一个月内使用过"; }
+            if (d >= 180 && a.Size >= 500 * MB) { a.Advice = 1; a.AdviceText = L.T("建议卸载"); a.AdviceWhy = L.T("超过半年没有启动过，且占用空间较大"); }
+            else if (d >= 180) { a.Advice = 2; a.AdviceText = L.T("可考虑卸载"); a.AdviceWhy = L.T("超过半年没有启动过"); }
+            else if (d >= 90 && a.Size >= 1024 * MB) { a.Advice = 2; a.AdviceText = L.T("可考虑卸载"); a.AdviceWhy = L.T("三个月以上没有启动过，且占用超过 1 GB"); }
+            else if (d <= 30) { a.Advice = 3; a.AdviceText = L.T("常用"); a.AdviceWhy = L.T("最近一个月内使用过"); }
         }
 
         static int Int(RegistryKey k, string name)
@@ -193,7 +193,7 @@ namespace GeekCleaner
                 if (p != null && Directory.Exists(p) && Guard.CheckWholeDirQuiet(p))
                 {
                     a.InstallLocation = p;
-                    a.LocationNote = "来自 Steam 游戏清单";
+                    a.LocationNote = L.T("来自 Steam 游戏清单");
                 }
                 a.Manifest = Path.Combine(m.Library, "steamapps", "appmanifest_" + appId + ".acf");
                 if (m.SizeOnDisk > 0) a.Size = m.SizeOnDisk;
@@ -207,10 +207,10 @@ namespace GeekCleaner
                     Util.IsSafePath(loc) && Guard.CheckWholeDirQuiet(loc))
                 {
                     a.InstallLocation = loc;
-                    a.LocationNote = "来自卸载注册表项";
+                    a.LocationNote = L.T("来自卸载注册表项");
                 }
             }
-            if (a.InstallLocation == null) a.LocationNote = "Steam 里已没有这个游戏的文件（只剩卸载条目）";
+            if (a.InstallLocation == null) a.LocationNote = L.T("Steam 里已没有这个游戏的文件（只剩卸载条目）");
         }
 
         static void GuessLocation(AppEntry a, string regLoc)
@@ -219,10 +219,10 @@ namespace GeekCleaner
             if (loc != null && Util.IsSafePath(loc) && Directory.Exists(loc) && !Guard.IsLauncherRoot(loc))
             {
                 a.InstallLocation = loc;
-                a.LocationNote = "来自卸载注册表项";
+                a.LocationNote = L.T("来自卸载注册表项");
                 return;
             }
-            if (loc != null && Directory.Exists(loc) && Guard.IsLauncherRoot(loc)) { a.KeptDir = loc; a.LocationNote = "平台或游戏库，不会整个删除"; }
+            if (loc != null && Directory.Exists(loc) && Guard.IsLauncherRoot(loc)) { a.KeptDir = loc; a.LocationNote = L.T("平台或游戏库，不会整个删除"); }
             // 注册表没写安装位置：从图标或卸载程序所在目录推断。
             // 推断必须同时满足：不是平台/系统“宿主”转交的卸载（steam://、msiexec 等）、文件夹名和程序名相像、
             // 文件夹不是平台目录且里面没有装着别的程序。否则宁可不知道安装位置，也不能猜错（猜错会删错东西）。
@@ -242,7 +242,7 @@ namespace GeekCleaner
                 if (!Guard.NameLike(dir, a)) continue;
                 a.InstallLocation = dir;
                 a.LocationGuessed = true;
-                a.LocationNote = "根据" + (c == exe ? "卸载程序" : "图标") + "位置推断";
+                a.LocationNote = L.F("根据{0}位置推断", (c == exe ? L.T("卸载程序") : L.T("图标")));
                 return;
             }
         }
@@ -255,7 +255,7 @@ namespace GeekCleaner
             {
                 if (g.Count() < 2) continue;
                 foreach (var a in g)
-                    if (a.LocationGuessed) { a.InstallLocation = null; a.LocationGuessed = false; a.LocationNote = "推断出的目录被多个程序共用，已放弃推断"; }
+                    if (a.LocationGuessed) { a.InstallLocation = null; a.LocationGuessed = false; a.LocationNote = L.T("推断出的目录被多个程序共用，已放弃推断"); }
             }
             // 推断目录里装着另一个程序（有明确安装目录）的，也放弃
             foreach (var a in list.Where(x => x.LocationGuessed).ToList())
@@ -263,7 +263,7 @@ namespace GeekCleaner
                     if (o != a && o.InstallLocation != null && !o.LocationGuessed &&
                         !string.Equals(o.InstallLocation, a.InstallLocation, StringComparison.OrdinalIgnoreCase) &&
                         Util.IsUnder(o.InstallLocation, a.InstallLocation))
-                    { a.InstallLocation = null; a.LocationGuessed = false; a.LocationNote = "推断出的目录里装着其他程序，已放弃推断"; break; }
+                    { a.InstallLocation = null; a.LocationGuessed = false; a.LocationNote = L.T("推断出的目录里装着其他程序，已放弃推断"); break; }
         }
 
         static readonly HashSet<string> GenericExe = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
@@ -376,7 +376,7 @@ namespace GeekCleaner
             "System Volume Information", "Documents and Settings", "Config.Msi", "MSOCache", "Windows.old",
             "Common Files", "Internet Explorer", "ModifiableWindowsApps", "Reference Assemblies", "MSBuild",
             "dotnet", "Uninstall Information", "WindowsApps", "WindowsPowerShell", "Application Verifier",
-            "Downloads", "Download", "下载", "Documents", "文档", "Desktop", "桌面", "Backup", "Backups", "备份",
+            "Downloads", "Download", L.T("下载"), "Documents", L.T("文档"), "Desktop", L.T("桌面"), "Backup", "Backups", L.T("备份"),
             "Temp", "tmp", "Drivers", "Intel", "AMD", "NVIDIA", "Package Cache", "Packages", "Installer",
             "OneDriveTemp", "found.000", "GeekCleaner"
         };
@@ -393,8 +393,8 @@ namespace GeekCleaner
             addRoot(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles));
             addRoot(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86));
             addRoot(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs"));
-            string[] containers = { "", "Program Files", "Program Files (x86)", "Games", "Game", "游戏", "Software", "软件",
-                                    "Tools", "工具", "Apps", @"SteamLibrary\steamapps\common", @"Steam\steamapps\common",
+            string[] containers = { "", "Program Files", "Program Files (x86)", "Games", "Game", L.T("游戏"), "Software", L.T("软件"),
+                                    "Tools", L.T("工具"), "Apps", @"SteamLibrary\steamapps\common", @"Steam\steamapps\common",
                                     "Epic Games", "WeGameApps" };
             foreach (string d in Util.FixedDrives())
                 foreach (string c in containers)
@@ -447,7 +447,7 @@ namespace GeekCleaner
             a.InstallLocation = dir;
             a.DisplayIcon = exe;
             a.KeyName = key;
-            a.LocationNote = "未登记的程序文件夹";
+            a.LocationNote = L.T("未登记的程序文件夹");
             try
             {
                 var vi = FileVersionInfo.GetVersionInfo(exe);

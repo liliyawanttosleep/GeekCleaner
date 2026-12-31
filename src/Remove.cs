@@ -23,7 +23,7 @@ namespace GeekCleaner
         public void Fail(LeftoverItem it, string why)
         {
             Reasons[it.Display] = why;
-            Failed.Add(it.Display + "  （" + why + "）");
+            Failed.Add(L.F("{0}  （{1}）", it.Display, why));
         }
     }
 
@@ -123,7 +123,7 @@ namespace GeekCleaner
                     q.Act("wmi", it.FsPath, "", file);
                     break;
             }
-            if (part == null) return "备份失败，为安全起见没有删除";
+            if (part == null) return L.T("备份失败，为安全起见没有删除");
             reg.Append(part);
             return null;
         }
@@ -185,10 +185,10 @@ namespace GeekCleaner
             foreach (var it in sel)
             {
                 if (ct.IsCancellationRequested) { r.Canceled = true; break; }
-                if (progress != null) progress("正在备份: " + it.Display);
+                if (progress != null) progress(L.F("正在备份: {0}", it.Display));
                 string err;
                 try { err = Backup(it, q, reg); }
-                catch (Exception ex) { err = "备份失败，没有删除：" + ex.Message.Trim(); }
+                catch (Exception ex) { err = L.F("备份失败，没有删除：{0}", ex.Message.Trim()); }
                 if (err == null) ready.Add(it); else r.Fail(it, err);
             }
             if (reg.Length > head && !r.Canceled)
@@ -197,19 +197,19 @@ namespace GeekCleaner
                 {
                     string f = q.NewMeta("reg");
                     File.WriteAllText(f, reg.ToString(), Encoding.Unicode);
-                    if (File.ReadAllText(f, Encoding.Unicode).Length != reg.Length) throw new IOException("写入不完整");
+                    if (File.ReadAllText(f, Encoding.Unicode).Length != reg.Length) throw new IOException(L.T("写入不完整"));
                     q.Act("reg", "", "", f);
                 }
                 catch (Exception ex)
                 {
                     foreach (var it in ready.Where(i => i.Kind == LeftKind.RegKey || i.Kind == LeftKind.RegValue || i.Kind == LeftKind.Service || i.Kind == LeftKind.Proxy).ToList())
-                    { ready.Remove(it); r.Fail(it, "注册表备份失败，没有删除：" + ex.Message.Trim()); }
+                    { ready.Remove(it); r.Fail(it, L.F("注册表备份失败，没有删除：{0}", ex.Message.Trim())); }
                 }
             }
             if (r.Canceled) { q.Discard(); return r; }     // 还没有动任何东西
 
             // 2. 停止服务和进程（压制互相拉起的看门狗）
-            foreach (var it in ready.Where(i => i.Kind == LeftKind.Service)) { Report(progress, "正在停止: " + it.FsPath); Force.StopService(it.FsPath); }
+            foreach (var it in ready.Where(i => i.Kind == LeftKind.Service)) { Report(progress, L.F("正在停止: {0}", it.FsPath)); Force.StopService(it.FsPath); }
             foreach (var it in ready.Where(i => i.Kind == LeftKind.Dir || i.Kind == LeftKind.File)) Util.KillProcessesUnder(it.FsPath);
 
             // 3. 删除
@@ -217,7 +217,7 @@ namespace GeekCleaner
                 foreach (var it in ready.Where(i => i.Kind == kind).OrderByDescending(i => (i.KeyPath ?? i.FsPath ?? "").Length))
                 {
                     if (ct.IsCancellationRequested) { r.Canceled = true; break; }
-                    Report(progress, "正在清除: " + it.Display);
+                    Report(progress, L.F("正在清除: {0}", it.Display));
                     try
                     {
                         string err = DeleteOne(it, q);
@@ -240,9 +240,9 @@ namespace GeekCleaner
             {
                 case LeftKind.Service:
                     Util.RunWait("sc.exe", "delete \"" + it.FsPath + "\"", true);
-                    return Force.ServiceExists(it.FsPath) ? "服务已停用，重启后消失" : null;
+                    return Force.ServiceExists(it.FsPath) ? L.T("服务已停用，重启后消失") : null;
                 case LeftKind.Task:
-                    return Util.RunWait("schtasks.exe", "/delete /tn \"" + it.FsPath + "\" /f", true) == 0 ? null : "系统拒绝删除这个任务";
+                    return Util.RunWait("schtasks.exe", "/delete /tn \"" + it.FsPath + "\" /f", true) == 0 ? null : L.T("系统拒绝删除这个任务");
                 case LeftKind.RegKey:
                 case LeftKind.RegValue:
                     DeleteReg(it);
@@ -281,14 +281,14 @@ namespace GeekCleaner
             {
                 // Windows 目录里的单个文件：动手前再确认一次它没有签名
                 if (!File.Exists(it.FsPath)) return null;
-                if (Sys.IsSigned(it.FsPath)) return "文件带有签名，没有删除";
+                if (Sys.IsSigned(it.FsPath)) return L.T("文件带有签名，没有删除");
             }
-            else if (!Util.IsSafePath(it.FsPath)) return "受保护的位置，没有删除";
+            else if (!Util.IsSafePath(it.FsPath)) return L.T("受保护的位置，没有删除");
             if (it.Kind == LeftKind.Dir)
             {
                 // 删除前再检查一次：平台目录、装着别的程序的目录一律不动
                 string why;
-                if (Guard.CheckWholeDir(it.FsPath, it.App, out why) == 2) return why + "，没有删除";
+                if (Guard.CheckWholeDir(it.FsPath, it.App, out why) == 2) return L.F("{0}，没有删除", why);
             }
             long sz = it.Size >= 0 ? it.Size : (it.Kind == LeftKind.Dir ? Util.DirSize(it.FsPath, CancellationToken.None) : 0);
             if (q.Move(it.FsPath, sz)) return null;
@@ -296,7 +296,7 @@ namespace GeekCleaner
             int pending = 0, stuck = 0;
             q.MovePieces(it.FsPath, ref pending, ref stuck);
             if (pending + stuck == 0) return null;
-            return stuck > 0 ? stuck + " 个文件被占用，移不走" : pending + " 个文件被占用，重启后自动移走";
+            return stuck > 0 ? L.F("{0} 个文件被占用，移不走", stuck) : L.F("{0} 个文件被占用，重启后自动移走", pending);
         }
 
         // ================= 重启后复查 =================

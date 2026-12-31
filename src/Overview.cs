@@ -16,10 +16,10 @@ namespace GeekCleaner
     /// <summary>读取这台电脑的配置和常用设置。只读，不联网。</summary>
     class PcInfo
     {
-        public string Os = "", Cpu = "", Memory = "", Gpu = "", Browser = "", Proxy = "未开启", Downloads = "", Sleep = "", Antivirus = "", Sense = "";
+        public string Os = "", Cpu = "", Memory = "", Gpu = "", Browser = "", Proxy = L.T("未开启"), Downloads = "", Sleep = "", Antivirus = "", Sense = "";
         public List<string[]> Disks = new List<string[]>();     // { 名称, 类型和健康状态, "1" 表示有问题 }
         public int StartCount = -1;
-        public bool ProxyLocal;
+        public bool ProxyLocal, ProxyDead, NoAntivirus;
 
         static IEnumerable<ManagementObject> Query(string scope, string q)
         {
@@ -62,10 +62,10 @@ namespace GeekCleaner
                 Os = Str(o, "Caption").Replace("Microsoft ", "") + (string.IsNullOrEmpty(ver) ? "" : " " + ver);
             }
             foreach (var o in Query(cv, "SELECT Name, NumberOfCores FROM Win32_Processor"))
-                Cpu = Regex.Replace(Regex.Replace(Str(o, "Name"), @"\((R|TM)\)|\bCPU\b|Processor|\d+-Core|with Radeon.*|@.*$", " "), @"\s+", " ").Trim() + "，" + Num(o, "NumberOfCores") + " 核";
+                Cpu = L.F("{0}，{1} 核", Regex.Replace(Regex.Replace(Str(o, "Name"), @"\((R|TM)\)|\bCPU\b|Processor|\d+-Core|with Radeon.*|@.*$", " "), @"\s+", " ").Trim(), Num(o, "NumberOfCores"));
             long mem = 0, speed = 0;
             foreach (var o in Query(cv, "SELECT Capacity, ConfiguredClockSpeed FROM Win32_PhysicalMemory")) { mem += Num(o, "Capacity"); speed = Math.Max(speed, Num(o, "ConfiguredClockSpeed")); }
-            if (mem > 0) Memory = (mem >> 30) + " GB" + (speed > 0 ? "，" + speed + " MHz" : "");
+            if (mem > 0) Memory = (mem >> 30) + " GB" + (speed > 0 ? L.F("，{0} MHz", speed) : "");
             var gpus = new List<string>();
             foreach (var o in Query(cv, "SELECT Name, PNPDeviceID FROM Win32_VideoController"))
             {
@@ -73,7 +73,7 @@ namespace GeekCleaner
                 if (!Str(o, "PNPDeviceID").StartsWith("PCI", StringComparison.OrdinalIgnoreCase) || gpus.Any(x => x.StartsWith(n))) continue;
                 gpus.Add(n + VideoMemory(n));
             }
-            Gpu = string.Join("；", gpus.OrderByDescending(x => x.Contains("GB")).ToArray());
+            Gpu = string.Join(L.T("；"), gpus.OrderByDescending(x => x.Contains("GB")).ToArray());
         }
 
         // Win32_VideoController 的显存字段最多只能表示 4 GB，所以从驱动登记的信息里读
@@ -85,7 +85,7 @@ namespace GeekCleaner
                 string k = cls + i.ToString("0000");
                 if (!string.Equals(Reg("HKLM", k, "DriverDesc") as string, name, StringComparison.OrdinalIgnoreCase)) continue;
                 object v = Reg("HKLM", k, "HardwareInformation.qwMemorySize");
-                if (v is long && (long)v >= (1L << 30)) return "，" + Math.Round((long)v / 1073741824.0) + " GB";
+                if (v is long && (long)v >= (1L << 30)) return L.F("，{0} GB", Math.Round((long)v / 1073741824.0));
             }
             return "";
         }
@@ -95,9 +95,9 @@ namespace GeekCleaner
             foreach (var o in Query(@"root\Microsoft\Windows\Storage", "SELECT FriendlyName, MediaType, BusType, HealthStatus, Size FROM MSFT_PhysicalDisk"))
             {
                 long media = Num(o, "MediaType"), bus = Num(o, "BusType"), health = Num(o, "HealthStatus");
-                string type = bus == 17 ? "NVMe 固态" : media == 4 ? "固态" : media == 3 ? "机械" : bus == 7 ? "USB" : "";
+                string type = bus == 17 ? L.T("NVMe 固态") : media == 4 ? L.T("固态") : media == 3 ? L.T("机械") : bus == 7 ? "USB" : "";
                 string size = Math.Round(Num(o, "Size") / 1e9) >= 1000 ? (Num(o, "Size") / 1e12).ToString("0.#") + " TB" : Math.Round(Num(o, "Size") / 1e9) + " GB";
-                Disks.Add(new[] { size + " " + type, health == 0 ? "健康" : health == 1 ? "有警告，请尽快备份" : health == 2 ? "有故障，请尽快备份" : "状态未知", health == 1 || health == 2 ? "1" : "", Str(o, "FriendlyName") });
+                Disks.Add(new[] { size + " " + type, health == 0 ? L.T("健康") : health == 1 ? L.T("有警告，请尽快备份") : health == 2 ? L.T("有故障，请尽快备份") : L.T("状态未知"), health == 1 || health == 2 ? "1" : "", Str(o, "FriendlyName") });
             }
         }
 
@@ -106,36 +106,38 @@ namespace GeekCleaner
             const string inet = Sys.InetKey;
             string pid = Reg("HKCU", @"SOFTWARE\Microsoft\Windows\Shell\Associations\UrlAssociations\https\UserChoice", "ProgId") as string;
             var h = pid == null ? null : Assoc.HandlerFor(pid);
-            Browser = h != null && h.Name.Length > 0 ? h.Name : "未知";
+            Browser = h != null && h.Name.Length > 0 ? h.Name : L.T("未知");
 
             object on = Reg("HKCU", inet, "ProxyEnable");
             string auto = Reg("HKCU", inet, "AutoConfigURL") as string;
             if (on is int && (int)on != 0)
             {
-                Proxy = Reg("HKCU", inet, "ProxyServer") as string ?? "已开启";
+                Proxy = Reg("HKCU", inet, "ProxyServer") as string ?? L.T("已开启");
                 int port = Sys.LocalProxyPort();
                 if (port > 0)
                 {
                     ProxyLocal = true;
                     int who = Sys.ListenerPid(port);
                     var proc = who == 0 ? null : Sys.Processes().FirstOrDefault(x => x.Id == who);
-                    Proxy = who == 0 ? Proxy + "，已失效，会影响上网" : proc != null && proc.Path != null ? "由 " + Path.GetFileNameWithoutExtension(proc.Path) + " 提供" : Proxy;
+                    ProxyDead = who == 0;
+                    Proxy = who == 0 ? L.F("{0}，已失效，会影响上网", Proxy) : proc != null && proc.Path != null ? L.F("由 {0} 提供", Path.GetFileNameWithoutExtension(proc.Path)) : Proxy;
                 }
             }
-            else if (!string.IsNullOrEmpty(auto)) Proxy = "自动配置：" + auto;
+            else if (!string.IsNullOrEmpty(auto)) Proxy = L.F("自动配置：{0}", auto);
 
             Downloads = Reg("HKCU", @"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Shell Folders", "{374DE290-123F-4565-9164-39C4925E467B}") as string
                         ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
             object hib = Reg("HKLM", @"SYSTEM\CurrentControlSet\Control\Power", "HibernateEnabled");
             long size = 0;
             try { size = new FileInfo(Path.Combine(Path.GetPathRoot(Environment.GetFolderPath(Environment.SpecialFolder.Windows)), "hiberfil.sys")).Length; } catch { }
-            Sleep = hib is int && (int)hib == 0 ? "休眠已关闭" : size > 0 ? "休眠文件占 " + Util.FormatSize(size) : "休眠已开启";
+            Sleep = hib is int && (int)hib == 0 ? L.T("休眠已关闭") : size > 0 ? L.F("休眠文件占 {0}", Util.FormatSize(size)) : L.T("休眠已开启");
             object sense = Reg("HKCU", @"SOFTWARE\Microsoft\Windows\CurrentVersion\StorageSense\Parameters\StoragePolicy", "01");
-            Sense = sense is int && (int)sense == 1 ? "已开启" : "未开启";
+            Sense = sense is int && (int)sense == 1 ? L.T("已开启") : L.T("未开启");
             var av = new List<string>();
             foreach (var o in Query(@"root\SecurityCenter2", "SELECT displayName, productState FROM AntiVirusProduct"))
                 if ((Num(o, "productState") & 0x1000) != 0) av.Add(Str(o, "displayName"));
-            Antivirus = av.Count > 0 ? string.Join("、", av.Distinct().ToArray()) : "没有开启的防护";
+            NoAntivirus = av.Count == 0;
+            Antivirus = av.Count > 0 ? string.Join(L.Comma, av.Distinct().ToArray()) : L.T("没有开启的防护");
         }
 
         /// <summary>
@@ -175,10 +177,10 @@ namespace GeekCleaner
             };
             Sys.ForgetAuto();
             foreach (var kv in Sys.AutoTargets(CancellationToken.None))
-                if (Regex.IsMatch(kv.Value, "劫持|注入|WMI")) hit(kv.Key, kv.Value);
+                if (Regex.IsMatch(kv.Value, @"劫持|注入|WMI|hijack|inject", RegexOptions.IgnoreCase)) hit(kv.Key, kv.Value);
             int port = Sys.LocalProxyPort(), pid = port > 0 ? Sys.ListenerPid(port) : 0;
             var pr = pid == 0 ? null : Sys.Processes().FirstOrDefault(x => x.Id == pid);
-            if (pr != null && pr.Path != null) hit(pr.Path, "上网流量都经过它");
+            if (pr != null && pr.Path != null) hit(pr.Path, L.T("上网流量都经过它"));
             return res;
         }
     }
@@ -188,6 +190,7 @@ namespace GeekCleaner
         public string Title = "", Sub = "", Value = "", Btn;
         public Color Tone = Theme.Sub;
         public int Kind;
+        public string Num;       // 步骤序号；"✓" 表示已经做完
         public Action Go;
     }
 
@@ -202,11 +205,12 @@ namespace GeekCleaner
     class OverviewView : Canvas
     {
         public List<DriveBar> Drives = new List<DriveBar>();
+        public string PlanNote = "";
         public List<OverRow> Gain = new List<OverRow>(), Pc = new List<OverRow>(), Settings = new List<OverRow>();
         public Action OpenDisk;
 
-        public static readonly string[] SegNames = { "Windows", "应用和游戏", "个人文件", "可放心清理", "其他" };
-        static readonly Color[] SegColors = { Color.FromArgb(120, 130, 160), Theme.Accent2, Theme.Violet, Theme.Accent, Color.FromArgb(74, 82, 106) };
+        public static readonly string[] SegNames = { "Windows", L.T("应用和游戏"), L.T("个人文件"), L.T("可放心清理"), L.T("其他") };
+        static Color[] SegColors { get { return new[] { Color.FromArgb(120, 130, 160), Theme.Accent2, Theme.Violet, Theme.Accent, Theme.Dim }; } }
 
         protected override int Arrange(Graphics g)
         {
@@ -216,45 +220,61 @@ namespace GeekCleaner
 
             foreach (var d in Drives)
             {
-                int lab = S(48), info = S(150);
-                Txt(g, d.Root.TrimEnd('\\', ':') + " 盘", Theme.UiBold, Theme.Text, x, y, lab, S(28));
-                bool low = d.Free < d.Total / 10;
-                TxtR(g, "剩 " + Short(d.Free) + " / " + Short(d.Total), Theme.Ui, low ? Theme.Warn : Theme.Text, x + w, y, info, S(28));
+                int lab = S(L.En ? 62 : 48), info = S(236);
+                Txt(g, L.DriveCap(d.Root), Theme.UiBold, Theme.Text, x, y, lab, S(28));
+                int st = State(d.Free, d.Total);
+                TxtR(g, L.F("剩 {0} / {1}", Short(d.Free), Short(d.Total)) + "  ·  " + StateNames[st], Theme.Ui, st == 0 ? Theme.Danger : st == 1 ? Theme.Warn : Theme.Text, x + w, y, info, S(28));
                 if (g != null) Bar(g, d, new RectangleF(x + lab, y + S(8), w - lab - info - S(12), S(12)));
                 y += S(30);
             }
             if (Drives.Any(d => d.Seg != null))
             {
-                int lx = x + S(48);
+                int lx = x + S(L.En ? 62 : 48);
                 y += S(4);
                 for (int i = 0; i < SegNames.Length; i++)
                 {
                     if (g != null) Theme.FillRound(g, SegColors[i], new RectangleF(lx, y + S(9), S(9), S(9)), S(3));
-                    Txt(g, SegNames[i], Theme.Small, Theme.Sub, lx + S(15), y, S(90), S(28));
+                    Txt(g, SegNames[i], Theme.Small, Theme.Sub, lx + S(15), y, S(140), S(28));
                     lx += S(15) + Measure(SegNames[i], Theme.Small) + S(20);
                 }
-                Button(g, "看明细", 0, x + w, y + S(15), OpenDisk);
+                Button(g, L.T("看明细"), 0, x + w, y + S(15), OpenDisk);
                 y += S(32);
             }
             y += S(22);
 
             int gap = S(40), lw = (int)((w - gap) * 0.54), rx = x + lw + gap, rw = w - lw - gap, ly = y, ry = y;
-            ly = Section(g, "还能腾出更多", x, ly);
+            ly = Section(g, L.T("跟着做，腾出空间"), x, ly);
+            if (PlanNote.Length > 0) { Txt(g, PlanNote, Theme.Ui, Theme.Sub, x, ly - S(6), lw, S(22)); ly += S(24); }
             foreach (var r in Gain)
             {
                 Line(g, x, ly, lw);
                 int right = x + lw;
                 if (r.Btn != null) right -= Button(g, r.Btn, r.Kind, right, ly + S(26), r.Go) + S(12);
-                int vw = r.Value.Length == 0 ? 0 : Measure(r.Value, Theme.UiBold) + S(4);
-                TxtR(g, r.Value, Theme.UiBold, Theme.Text, right, ly, vw, S(52));
-                Txt(g, r.Title, Theme.Ui, Theme.Text, x, ly + S(7), right - vw - S(10) - x, S(20));
-                Txt(g, r.Sub, Theme.Small, r.Tone, x, ly + S(27), right - vw - S(10) - x, S(18));
+                bool done = r.Num == "✓";
+                int vw = r.Value.Length == 0 ? 0 : Measure(r.Value, Theme.UiBold) + S(4), tx = x + S(32), dot = S(20);
+                if (g != null)
+                {
+                    var at = new RectangleF(x, ly + S(16), dot, dot);
+                    Color c = r.Tone == Theme.Danger ? Theme.Danger : Theme.Accent;
+                    if (done) Theme.DrawCheck(g, Rectangle.Round(at), 1);
+                    else
+                    {
+                        Theme.FillRound(g, Color.FromArgb(40, c), at, dot / 2f);
+                        Center(g, r.Num ?? "!", Theme.UiBold, c, x, ly + S(16), dot + 1, dot);
+                    }
+                }
+                TxtR(g, r.Value, Theme.UiBold, done ? Theme.Sub : Theme.Text, right, ly, vw, S(52));
+                Txt(g, r.Title, Theme.Ui, done ? Theme.Sub : Theme.Text, tx, ly + S(7), right - vw - S(10) - tx, S(20));
+                Txt(g, r.Sub, Theme.Small, r.Tone, tx, ly + S(27), right - vw - S(10) - tx, S(18));
                 ly += S(52);
             }
-            ry = Rows(g, "这台电脑", Pc, rx, ry, rw);
-            ry = Rows(g, "设置", Settings, rx, ry + S(18), rw);
+            ry = Rows(g, L.T("这台电脑"), Pc, rx, ry, rw);
+            ry = Rows(g, L.T("设置"), Settings, rx, ry + S(18), rw);
             return Math.Max(ly, ry) + S(20);
         }
+
+        static readonly string[] StateNames = { L.T("快满了"), L.T("偏紧"), L.T("够用") };
+        static int State(long free, long total) { return free < total / 10 ? 0 : free < total / 5 ? 1 : 2; }
 
         static int Section(Graphics g, string t, int x, int y) { Txt(g, t, Theme.UiBold, Theme.Text, x, y, S(300), S(24)); return y + S(30); }
 
@@ -265,8 +285,9 @@ namespace GeekCleaner
             {
                 int h = r.Btn != null ? S(36) : S(28), right = x + w;
                 if (r.Btn != null) right -= Button(g, r.Btn, 0, right, y + h / 2, r.Go) + S(10);
-                Txt(g, r.Title, Theme.Ui, Theme.Sub, x, y, S(72), h);
-                Txt(g, r.Value, Theme.Ui, r.Tone == Theme.Warn ? Theme.Warn : Theme.Text, x + S(76), y, right - x - S(76), h);
+                Txt(g, r.Title, Theme.Ui, Theme.Sub, x, y, S(L.En ? 100 : 72), h);
+                int vx = x + S(L.En ? 104 : 76);
+                Txt(g, r.Value, Theme.Ui, r.Tone == Theme.Warn ? Theme.Warn : Theme.Text, vx, y, right - vx, h);
                 y += h;
             }
             return y;
@@ -322,9 +343,9 @@ namespace GeekCleaner
 
         void BuildHome()
         {
-            homeHead = new PageHead("正在读取电脑信息", "");
-            homeClean = Action("清理", null, 1, delegate { CleanSafe(); }, null);
-            homeScan = new Btn("重新检查", null, 0);
+            homeHead = new PageHead(L.T("正在读取电脑信息"), "");
+            homeClean = Action(L.T("清理"), null, 1, delegate { CleanSafe(); }, null);
+            homeScan = new Btn(L.T("重新检查"), null, 0);
             homeScan.Click += delegate { ToggleScan(); };
             homeHead.Buttons(homeClean, homeScan);
             home.OpenDisk = delegate { Go(PDisk); };
@@ -335,6 +356,20 @@ namespace GeekCleaner
         void ToggleScan() { if (scanning) scanCts.Cancel(); else { LoadPc(); RunScan(); } }
 
         bool pcLoading;
+        int[] loose = { 0, 0, 0 };     // 桌面、下载、文档里散放的文件数
+        readonly Dictionary<string, string> stepDone = new Dictionary<string, string>();     // 这次打开后已经做完的步骤
+
+        /// <summary>三个常用文件夹。下载可能被用户移到别处，以系统登记的为准。</summary>
+        static string[] CommonDirs(PcInfo info)
+        {
+            string dl = info != null && info.Downloads.Length > 0 && Directory.Exists(info.Downloads) ? info.Downloads : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
+            return new[] { Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), dl, Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments) };
+        }
+
+        static int[] LooseFiles(PcInfo info)
+        {
+            return CommonDirs(info).Select(d => { try { return Sorter.Blocked(d) != null ? 0 : Sorter.Plan(d, 0, CancellationToken.None).Count; } catch { return 0; } }).ToArray();
+        }
         long quarBytes;
 
         async void LoadPc()
@@ -348,9 +383,13 @@ namespace GeekCleaner
             UpdateHome();
             var sus = await Task.Run(() => { try { return PcInfo.Suspects(now); } catch { return new List<Tuple<AppEntry, string, string>>(); } });
             suspects = sus;
-            foreach (var a in now) { var s = sus.FirstOrDefault(x => x.Item1 == a); a.Suspect = s == null ? null : "可疑：" + s.Item3; }
+            var lo = await Task.Run(() => LooseFiles(info));
+            loose = lo;
+            FolderChips();
+            foreach (var a in now) { var s = sus.FirstOrDefault(x => x.Item1 == a); a.Suspect = s == null ? null : L.F("可疑：{0}", s.Item3); }
             foreach (ListViewItem li in lv.Items) li.SubItems[4].Text = ((AppEntry)li.Tag).ImportanceText;
             lv.Invalidate();
+            FlowKinds();
             pcLoading = false;
             UpdateHome();
         }
@@ -377,8 +416,8 @@ namespace GeekCleaner
             };
             ScanResult r = null;
             try { r = await Task.Run(() => DiskScan.Run(roots, prog, tk)); }
-            catch (OperationCanceledException) { scanNote = "检查已停止。"; }
-            catch (Exception ex) { scanNote = "检查没有完成：" + ex.Message; }
+            catch (OperationCanceledException) { scanNote = L.T("检查已停止。"); }
+            catch (Exception ex) { scanNote = L.F("检查没有完成：{0}", ex.Message); }
             scanning = false;
             if (r != null) { scan = r; cleaned = null; curCat = null; }
             ScanChanged();
@@ -396,13 +435,13 @@ namespace GeekCleaner
         /// <summary>检查过程中三页的标题都显示进度。</summary>
         void ShowScanState()
         {
-            foreach (var b in new[] { homeScan, junkScan, diskScan }) b.Say(scanning ? "停止" : scan == null ? "检查" : "重新检查");
+            foreach (var b in new[] { homeScan, junkScan, diskScan }) b.Say(scanning ? L.T("停止") : scan == null ? L.T("检查") : L.T("重新检查"));
             UpdateHomeHead();
             UpdateJunkHead();
             UpdateDiskHead();
         }
 
-        static readonly string Checking = "检查时只读取，不改动任何文件。可以先用其他功能。";
+        static readonly string Checking = L.T("只读取，不改动文件。可以先用其他功能。");
 
         long SafeSize(string root)
         {
@@ -412,15 +451,14 @@ namespace GeekCleaner
         void UpdateHomeHead()
         {
             homeHead.Toggle(homeClean, !scanning && scan != null && SafeSize(null) >= (10L << 20));
-            if (scanning) { homeHead.Set("正在检查磁盘", scanPct > 0 ? scanPct + "%" : "", Checking); return; }
-            if (scan == null) { homeHead.Set("还没有检查磁盘", "", scanNote.Length > 0 ? scanNote : "检查后告诉你空间用在哪里、哪些可以清理。"); return; }
+            if (scanning) { homeHead.Set(L.T("正在检查磁盘"), scanPct > 0 ? scanPct + "%" : "", Checking); return; }
+            if (scan == null) { homeHead.Set(L.T("还没有检查磁盘"), "", scanNote.Length > 0 ? scanNote : L.T("检查后告诉你空间用在哪里、哪些可以清理。")); return; }
             var per = scan.Drives.Select(d => new KeyValuePair<string, long>(d.Root, SafeSize(d.Root))).Where(k => k.Value >= (10L << 20)).ToList();
             long all = per.Sum(k => k.Value);
-            if (all == 0) { homeHead.Set("没有要清的垃圾", "", GainRows().Count > 1 ? "下面这些还能腾出空间，看一眼再决定。" : "没有值得清理的缓存和临时文件。"); return; }
-            string what = "都是临时文件、缓存和旧日志，清掉不影响使用。";
-            homeHead.Set((per.Count == 1 ? per[0].Key.TrimEnd('\\', ':') + " 盘" : "") + "可以放心腾出", OverviewView.Short(all),
-                per.Count == 1 ? what : string.Join("，", per.Select(k => k.Key.TrimEnd('\\', ':') + " 盘 " + OverviewView.Short(k.Value)).ToArray()) + "。" + what);
-            homeClean.Say("清理 " + OverviewView.Short(all));
+            if (all == 0) { homeHead.Set(L.T("没有要清的垃圾"), "", GainRows().Any(r => r.Num != null && r.Num != "✓") ? L.T("下面几步还能腾出空间，看一眼再决定。") : L.T("没有值得清理的缓存和临时文件。")); return; }
+            string what = L.T("都是临时文件、缓存和旧日志，清掉不影响使用。");
+            homeHead.Set(L.T("可以放心腾出"), OverviewView.Short(all), per.Count == 1 ? what : string.Join(L.En ? ", " : L.T("，"), per.Select(k => L.DriveCap(k.Key) + " " + OverviewView.Short(k.Value)).ToArray()) + (L.En ? ". " : L.T("。")) + what);
+            homeClean.Say(L.F("清理 {0}", OverviewView.Short(all)));
         }
 
         /// <summary>垃圾文件算在哪一段里，和 DiskScan 的归属规则一致。</summary>
@@ -468,10 +506,11 @@ namespace GeekCleaner
         string Where(Func<string, long> sizeOn)
         {
             if (scan == null || scan.Drives.Count < 2) return "";
-            var p = scan.Drives.Select(d => new KeyValuePair<string, long>(d.Root.TrimEnd('\\', ':') + " 盘", sizeOn(d.Root))).Where(k => k.Value > 0).ToList();
-            return p.Count == 0 ? "" : p.Count == 1 ? p[0].Key + " · " : string.Join("，", p.Select(k => k.Key + " " + OverviewView.Short(k.Value)).ToArray()) + " · ";
+            var p = scan.Drives.Select(d => new KeyValuePair<string, long>(L.DriveCap(d.Root), sizeOn(d.Root))).Where(k => k.Value > 0).ToList();
+            return p.Count == 0 ? "" : p.Count == 1 ? p[0].Key + " · " : string.Join(L.T("，"), p.Select(k => k.Key + " " + OverviewView.Short(k.Value)).ToArray()) + " · ";
         }
 
+        /// <summary>首页的步骤：从最省心的开始，做完的打勾留在原处。</summary>
         List<OverRow> GainRows()
         {
             var l = new List<OverRow>();
@@ -479,41 +518,70 @@ namespace GeekCleaner
             {
                 var a = s.Item1;
                 string file = s.Item2;
-                l.Add(new OverRow { Title = a != null ? a.Name : NameOf(file), Sub = "可疑：" + s.Item3 + (a == null ? "，不知道属于哪个程序" : ""), Tone = Theme.Danger, Btn = "查看", Go = delegate { if (a != null) SelectApp(a); else Reveal(file); } });
+                l.Add(new OverRow { Title = a != null ? a.Name : NameOf(file), Sub = L.F("可疑：{0}{1}", s.Item3, (a == null ? L.T("，不知道属于哪个程序") : "")), Tone = Theme.Danger, Btn = a != null ? L.T("卸载") : L.T("查看"), Go = delegate { if (a != null) SelectApp(a); else Reveal(file); } });
             }
-            var un = Advisor.Unused(apps);
-            if (un.Count > 0)
-                l.Add(new OverRow { Title = "卸载长期不用的 " + un.Count + " 个程序", Sub = Where(d => un.Where(a => a.InstallLocation != null && a.InstallLocation.StartsWith(d, StringComparison.OrdinalIgnoreCase)).Sum(a => a.Size)) + string.Join("、", un.Take(3).Select(a => a.Name).ToArray()), Value = OverviewView.Short(un.Sum(a => a.Size)), Btn = "查看", Go = delegate { ShowUnused(); } });
-            if (scan != null)
+            int n = 0;
+            home.PlanNote = "";
+            if (scan == null)
             {
-                var mv = MoveCandidates();
-                string to = MoveTarget();
-                if (mv.Count > 0 && to != null)
-                    l.Add(new OverRow { Title = "把旧视频搬到 " + to.TrimEnd('\\', ':') + " 盘", Sub = mv.Count + " 个，半年以上没改动", Value = OverviewView.Short(mv.Sum(f => f.Size)), Btn = "查看", Go = delegate { OpenOrganizer(2); } });
-                foreach (var c in scan.Junk.Where(c => c.Level > 0 && c.Total >= (200L << 20)).OrderBy(c => c.Level).ThenByDescending(c => c.Total).Take(4))
-                {
-                    var cat = c;
-                    l.Add(new OverRow { Title = c.Name, Sub = Where(d => cat.Items.Where(i => i.OnDrive(d)).Sum(i => i.Size)) + c.Hint, Tone = c.Name == "旧的 Windows" ? Theme.Warn : Theme.Sub, Value = OverviewView.Short(c.Total), Btn = "查看", Go = delegate { OpenJunk(cat.Name); } });
-                }
-                if (quarBytes >= 200L << 20)
-                    l.Add(new OverRow { Title = "隔离区", Sub = "已清除内容的备份，确认不用恢复就可以抹除", Value = OverviewView.Short(quarBytes), Btn = "查看", Go = delegate { Go(PQuar); } });
-                l.Add(new OverRow { Title = "重复文件", Sub = "找出内容完全相同的文件，只留一份", Btn = "查找", Go = delegate { OpenOrganizer(1); } });
+                l.Add(new OverRow { Num = "1", Title = scanning ? L.T("正在检查磁盘…") : L.T("检查磁盘"), Sub = L.T("看清空间用在哪里，再告诉你先清什么"), Btn = scanning ? null : L.T("检查"), Go = ToggleScan });
+                l.Add(new OverRow { Num = "2", Title = L.T("清理垃圾，卸载不用的软件"), Sub = L.T("清掉的残留和文件，恢复区里还能找回") });
+                l.Add(new OverRow { Num = "3", Title = L.T("整理散放的文件"), Sub = L.T("先看清单再移动，随时可以撤销") });
+                return l;
             }
-            else l.Add(new OverRow { Title = scanning ? "正在检查磁盘…" : "检查磁盘后显示", Sub = "旧安装包、回收站、旧视频和重复文件" });
+            string done;
+            Action<string, OverRow> add = delegate(string key, OverRow r)
+            {
+                if (r != null) r.Num = (++n).ToString();
+                else if (stepDone.TryGetValue(key, out done)) r = new OverRow { Num = "✓", Title = done };
+                if (r != null) l.Add(r);
+            };
+
+            long safe = SafeSize(null);
+            add("junk", safe < (10L << 20) ? null : new OverRow { Title = L.T("清理垃圾文件"), Sub = L.T("缓存、临时文件和旧日志，删了不影响使用"), Value = OverviewView.Short(safe), Btn = L.T("清理"), Go = delegate { if (!isBusy) CleanSafe(); } });
+
+            var look = scan.Junk.Where(c => c.Level == 1 && c.Total >= (50L << 20)).OrderByDescending(c => c.Total).ToList();
+            add("look", look.Count == 0 ? null : new OverRow { Title = L.T("看一眼，删掉不要的"), Sub = string.Join(L.Comma, look.Take(3).Select(c => c.Name + " " + OverviewView.Short(c.Total)).ToArray()), Value = OverviewView.Short(look.Sum(c => c.Total)), Btn = L.T("查看"), Go = delegate { OpenJunk(look[0].Name); } });
+
+            var un = Advisor.Unused(apps);
+            add("apps", un.Count == 0 ? null : new OverRow { Title = L.F("卸载 {0} 个长期不用的软件", un.Count), Sub = string.Join(L.Comma, un.Take(3).Select(a => a.Name).ToArray()), Value = OverviewView.Short(un.Sum(a => a.Size)), Btn = L.T("查看"), Go = ShowUnused });
+
+            var mv = MoveCandidates();
+            string to = MoveTarget();
+            add("move", mv.Count == 0 || to == null ? null : new OverRow { Title = L.F("把旧视频搬到 {0}", L.Drive(to)), Sub = L.F("{0} 个，半年以上没改动", mv.Count), Value = OverviewView.Short(mv.Sum(f => f.Size)), Btn = L.T("查看"), Go = delegate { OpenOrganizer(2); } });
+
+            long dup = dups == null ? 0 : dups.Sum(d => d.Save);
+            add("dup", dups != null && dup == 0 ? null : new OverRow { Title = L.T("删掉重复的文件"), Sub = L.T("内容完全相同的，只留一份"), Value = dup > 0 ? OverviewView.Short(dup) : "", Btn = dup > 0 ? L.T("查看") : L.T("查找"), Go = delegate { OpenOrganizer(1); } });
+
+            add("sort", loose.Sum() < 10 ? null : new OverRow { Title = L.T("整理散放的文件"), Sub = string.Join(L.Comma, new[] { L.T("桌面"), L.T("下载"), L.T("文档") }.Select((x, i) => loose[i] == 0 ? null : x + " " + L.F("{0} 个", loose[i])).Where(x => x != null).ToArray()), Btn = L.T("整理"), Go = delegate { int i = Array.IndexOf(loose, loose.Max()); PickCommon(i); OpenOrganizer(0); } });
+
+            var mine = scan.Junk.Where(c => c.Level == 2 && c.Total >= (200L << 20)).OrderByDescending(c => c.Total).ToList();
+            add("mine", mine.Count == 0 ? null : new OverRow { Title = L.T("大文件和备份，由你决定"), Sub = string.Join(L.Comma, mine.Take(3).Select(c => c.Name + " " + OverviewView.Short(c.Total)).ToArray()), Value = OverviewView.Short(mine.Sum(c => c.Total)), Btn = L.T("查看"), Go = delegate { OpenJunk(mine[0].Name); } });
+
+            if (quarBytes >= 200L << 20)
+                l.Add(new OverRow { Num = (++n).ToString(), Title = L.T("清空恢复区"), Sub = L.T("电脑一切正常、不用找回时再做"), Value = OverviewView.Short(quarBytes), Btn = L.T("查看"), Go = delegate { Go(PQuar); } });
+
+            // 有东西可清的磁盘里最紧张的那个：做完前几步大约能剩多少
+            Func<string, long> gainOn = r => SafeSize(r) + look.SelectMany(c => c.Items).Where(i => i.OnDrive(r)).Sum(i => i.Size) +
+                un.Where(a => a.InstallLocation != null && a.InstallLocation.StartsWith(r, StringComparison.OrdinalIgnoreCase)).Sum(a => a.Size) +
+                (to != null && !string.Equals(to, r, StringComparison.OrdinalIgnoreCase) ? mv.Where(f => f.Path.StartsWith(r, StringComparison.OrdinalIgnoreCase)).Sum(f => f.Size) : 0);
+            var tight = scan.Drives.Where(d => gainOn(d.Root) >= 100L << 20).OrderBy(d => (double)d.Free / Math.Max(1, d.Total)).FirstOrDefault();
+            if (tight != null) home.PlanNote = L.F("{0}现在剩 {1}，全部做完约剩 {2}。", L.DriveCap(tight.Root), OverviewView.Short(tight.Free), OverviewView.Short(tight.Free + gainOn(tight.Root)));
+            else if (n == 0) home.PlanNote = L.T("都做完了，磁盘很干净。");
             return l;
         }
 
         List<OverRow> PcRows()
         {
             var l = new List<OverRow>();
-            if (pc == null) { l.Add(new OverRow { Title = "正在读取…" }); return l; }
+            if (pc == null) { l.Add(new OverRow { Title = L.T("正在读取…") }); return l; }
             Action<string, string> add = delegate(string k, string v) { if (v.Length > 0) l.Add(new OverRow { Title = k, Value = v }); };
-            add("系统", pc.Os);
-            add("处理器", pc.Cpu);
-            add("内存", pc.Memory);
-            add("显卡", pc.Gpu);
+            add(L.T("系统"), pc.Os);
+            add(L.T("处理器"), pc.Cpu);
+            add(L.T("内存"), pc.Memory);
+            add(L.T("显卡"), pc.Gpu);
             for (int i = 0; i < pc.Disks.Count; i++)
-                l.Add(new OverRow { Title = pc.Disks.Count > 1 ? "硬盘 " + (i + 1) : "硬盘", Value = pc.Disks[i][0] + "，" + pc.Disks[i][1], Tone = pc.Disks[i][2] == "1" ? Theme.Warn : Theme.Sub });
+                l.Add(new OverRow { Title = pc.Disks.Count > 1 ? L.F("硬盘 {0}", (i + 1)) : L.T("硬盘"), Value = L.F("{0}，{1}", pc.Disks[i][0], pc.Disks[i][1]), Tone = pc.Disks[i][2] == "1" ? Theme.Warn : Theme.Sub });
             return l;
         }
 
@@ -522,15 +590,15 @@ namespace GeekCleaner
         List<OverRow> SettingRows()
         {
             var l = new List<OverRow>();
-            if (apps.Count > 0) l.Add(new OverRow { Title = "应用", Value = apps.Count + " 个", Btn = "管理", Go = delegate { Go(PApps); } });
+            if (apps.Count > 0) l.Add(new OverRow { Title = L.T("软件"), Value = L.F("{0} 个", apps.Count), Btn = L.T("管理"), Go = delegate { Go(PApps); } });
             if (pc == null) return l;
-            if (pc.StartCount >= 0) l.Add(new OverRow { Title = "开机启动", Value = pc.StartCount + " 个程序", Btn = "管理", Go = delegate { Go(PStart); } });
-            l.Add(new OverRow { Title = "浏览器", Value = pc.Browser, Btn = "更改", Go = delegate { Go(PAssoc); } });
-            l.Add(new OverRow { Title = "网络代理", Value = pc.Proxy, Tone = pc.Proxy.Contains("已失效") ? Theme.Warn : Theme.Sub, Btn = "更改", Go = delegate { Open("ms-settings:network-proxy"); } });
-            l.Add(new OverRow { Title = "下载位置", Value = pc.Downloads, Btn = "更改", Go = delegate { Open("ms-settings:savelocations"); } });
-            l.Add(new OverRow { Title = "自动清理", Value = pc.Sense, Btn = "更改", Go = delegate { Open("ms-settings:storagesense"); } });
-            l.Add(new OverRow { Title = "电源", Value = pc.Sleep, Btn = "更改", Go = delegate { Open("ms-settings:powersleep"); } });
-            l.Add(new OverRow { Title = "病毒防护", Value = pc.Antivirus, Tone = pc.Antivirus.StartsWith("没有") ? Theme.Warn : Theme.Sub, Btn = "查看", Go = delegate { Open("ms-settings:windowsdefender"); } });
+            if (pc.StartCount >= 0) l.Add(new OverRow { Title = L.T("开机启动"), Value = L.F("{0} 个程序", pc.StartCount), Btn = L.T("管理"), Go = delegate { Go(PStart); } });
+            l.Add(new OverRow { Title = L.T("浏览器"), Value = pc.Browser, Btn = L.T("更改"), Go = delegate { Go(PAssoc); } });
+            l.Add(new OverRow { Title = L.T("网络代理"), Value = pc.Proxy, Tone = pc.ProxyDead ? Theme.Warn : Theme.Sub, Btn = L.T("更改"), Go = delegate { Open("ms-settings:network-proxy"); } });
+            l.Add(new OverRow { Title = L.T("下载位置"), Value = pc.Downloads, Btn = L.T("更改"), Go = delegate { Open("ms-settings:savelocations"); } });
+            l.Add(new OverRow { Title = L.T("自动清理"), Value = pc.Sense, Btn = L.T("更改"), Go = delegate { Open("ms-settings:storagesense"); } });
+            l.Add(new OverRow { Title = L.T("电源"), Value = pc.Sleep, Btn = L.T("更改"), Go = delegate { Open("ms-settings:powersleep"); } });
+            l.Add(new OverRow { Title = L.T("病毒防护"), Value = pc.Antivirus, Tone = pc.NoAntivirus ? Theme.Warn : Theme.Sub, Btn = L.T("查看"), Go = delegate { Open("ms-settings:windowsdefender"); } });
             return l;
         }
 

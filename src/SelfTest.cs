@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 
 namespace GeekCleaner
@@ -257,6 +258,24 @@ namespace GeekCleaner
             Check(Assoc.NeedsSettings(tlist.First(t => t.Ext == "https")), "https 交给 Windows 设置");
             Check(!Assoc.NeedsSettings(tlist.First(t => t.Ext == ".7z")), ".7z 可以直接设置");
 
+            // ---- 7a. 设置和英文词典 ----
+            string keep = Prefs.Get("keep", "7");
+            Prefs.Set("keep", "1"); Check(Quarantine.RetainDays == 7, "设置文件写错时，保留天数不会变短");
+            Prefs.Set("keep", "30"); Check(Quarantine.RetainDays == 30, "保留天数可以改长");
+            Prefs.Set("keep", keep);
+            var wrong = new List<string>();
+            int words = 0;
+            using (var rs = new StreamReader(typeof(L).Assembly.GetManifestResourceStream("GeekCleaner.en.txt"), Encoding.UTF8))
+                for (string l; (l = rs.ReadLine()) != null; )
+                {
+                    int eq = l.IndexOf(" = ", StringComparison.Ordinal);
+                    if (eq <= 0 || l[0] == '#') continue;
+                    words++;
+                    Func<string, string> marks = t => string.Join(" ", Regex.Matches(t, @"\{\d+").Cast<Match>().Select(m => m.Value).Distinct().OrderBy(m => m).ToArray());
+                    if (marks(l.Substring(0, eq)) != marks(l.Substring(eq + 3))) wrong.Add(l);
+                }
+            Check(words > 1000 && wrong.Count == 0, "英文词典 " + words + " 条，占位符都对得上" + string.Join("；", wrong.Take(3).ToArray()));
+
             // ---- 7b. 整理、搬移、撤销、重复文件（只动测试文件） ----
             string od = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(reportPath)), "orgtest"), cd = Path.Combine(Path.GetTempPath(), "geekcleaner-orgtest");
             foreach (string x in new[] { od, cd }) { if (Directory.Exists(x)) Directory.Delete(x, true); Directory.CreateDirectory(x); }
@@ -278,6 +297,22 @@ namespace GeekCleaner
                 Check(Mover.Undo(lg, null).Count == 1 && File.ReadAllText(Path.Combine(od, "abc.txt")) == "新的" && File.Exists(Path.Combine(od, "photo.jpg")), "撤销：放回原处；原位置有新文件时不覆盖");
                 File.Delete(Path.Combine(od, "abc.txt"));
                 Check(Mover.Undo(Mover.Logs().First(x => x.Label == "自测"), null).Count == 0 && !Mover.Logs().Any(x => x.Label == "自测") && !Directory.Exists(Path.Combine(od, "合同和协议")) && Directory.Exists(Path.Combine(od, "图片")), "剩下的可以再次撤销；新建的文件夹搬空后去掉");
+
+                // PDF：压缩过的正文也能读
+                var body = Encoding.ASCII.GetBytes("BT /F1 12 Tf [(Home)20(work 3)-400(Problem Set)] TJ (Assignment due) Tj (Lecture 5) Tj ET");
+                using (var ms = new MemoryStream())
+                {
+                    Action<string> put = t => { var b = Encoding.ASCII.GetBytes(t); ms.Write(b, 0, b.Length); };
+                    put("%PDF-1.4@N4 0 obj << /Length 1 /Filter /FlateDecode >>@Nstream@N".Replace("@N", ((char)10).ToString()));
+                    ms.WriteByte(0x78); ms.WriteByte(0x9C);
+                    using (var z = new System.IO.Compression.DeflateStream(ms, System.IO.Compression.CompressionMode.Compress, true)) z.Write(body, 0, body.Length);
+                    put(((char)10) + "endstream endobj");
+                    File.WriteAllBytes(Path.Combine(od, "scan01.pdf"), ms.ToArray());
+                }
+                File.WriteAllBytes(Path.Combine(od, "broken.pdf"), Encoding.ASCII.GetBytes("%PDF-1.4 stream BT (Homework"));
+                var pp = Sorter.Plan(od, 1, CancellationToken.None);
+                Check(pp.Any(i => i.From.EndsWith("scan01.pdf") && i.Group == "课程和作业") && pp.Any(i => i.From.EndsWith("broken.pdf")), "PDF 按正文归类；损坏的 PDF 不影响其他文件");
+                File.Delete(Path.Combine(od, "scan01.pdf")); File.Delete(Path.Combine(od, "broken.pdf"));
 
                 var rnd = new byte[3 << 20];
                 new Random(5).NextBytes(rnd);

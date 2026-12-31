@@ -13,21 +13,63 @@ namespace GeekCleaner
     {
         public static float Scale = 1f;
 
-        public static readonly Color Bg = Color.FromArgb(16, 18, 25);
-        public static readonly Color Side = Color.FromArgb(11, 13, 19);
-        public static readonly Color Panel = Color.FromArgb(24, 27, 37);
-        public static readonly Color PanelHi = Color.FromArgb(33, 37, 51);
-        public static readonly Color Sel = Color.FromArgb(28, 46, 52);
-        public static readonly Color Border = Color.FromArgb(44, 49, 66), Edge = Color.FromArgb(78, 86, 110);
-        public static readonly Color Text = Color.FromArgb(232, 236, 245);
-        public static readonly Color Sub = Color.FromArgb(163, 171, 192);
-        public static readonly Color Accent = Color.FromArgb(61, 245, 196);
-        public static readonly Color Accent2 = Color.FromArgb(56, 189, 248);
-        public static readonly Color Violet = Color.FromArgb(139, 124, 255);
-        public static readonly Color Danger = Color.FromArgb(255, 107, 129);
-        public static readonly Color Warn = Color.FromArgb(255, 190, 110);
+        // 深色在前，浅色在后。界面代码只用这里的名字，不直接写颜色。
+        public static bool Light;
+        public static Color Bg, Side, Panel, PanelHi, Sel, Border, Edge, Line, Text, Sub, Accent, Accent2, Violet, Danger, Warn, OnAccent, Dim;
 
-        public static Font Brand, Ui, UiBold, Small, Title, Big, Glyph, GlyphBig;
+        static Color Rgb(int v) { return Color.FromArgb(255, (v >> 16) & 255, (v >> 8) & 255, v & 255); }
+        static Color[] Pal(bool light)
+        {
+            int[] v = light
+                ? new[] { 0xF6F7FA, 0xECEFF4, 0xFFFFFF, 0xDFE4ED, 0xD6EEE8, 0xD9DEE8, 0xA9B2C4, 0xE6E9F0, 0x181C26, 0x535C70, 0x007A60, 0x026BB2, 0x6650DC, 0xC0203F, 0x995300, 0xFEFFFF, 0xB6BECD }
+                : new[] { 0x101219, 0x0B0D13, 0x181B25, 0x212533, 0x1C2E34, 0x2C3142, 0x4E566E, 0x1A1D28, 0xE8ECF5, 0xA3ABC0, 0x3DF5C4, 0x38BDF8, 0x8B7CFF, 0xFF6B81, 0xFFBE6E, 0x05241D, 0x4A526A };
+            var c = new Color[v.Length];
+            for (int i = 0; i < v.Length; i++) c[i] = Rgb(v[i]);
+            return c;
+        }
+
+        static void Take(Color[] c)
+        {
+            Bg = c[0]; Side = c[1]; Panel = c[2]; PanelHi = c[3]; Sel = c[4]; Border = c[5]; Edge = c[6]; Line = c[7]; Text = c[8]; Sub = c[9];
+            Accent = c[10]; Accent2 = c[11]; Violet = c[12]; Danger = c[13]; Warn = c[14]; OnAccent = c[15]; Dim = c[16];
+        }
+
+        static Theme() { Take(Pal(false)); }
+
+        static bool SystemLight()
+        {
+            try
+            {
+                using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"))
+                {
+                    object v = k == null ? null : k.GetValue("AppsUseLightTheme");
+                    return v is int && (int)v != 0;
+                }
+            }
+            catch { return false; }
+        }
+
+        /// <summary>换主题。返回“旧颜色 → 新颜色”，没有变化时返回 null。</summary>
+        public static Dictionary<int, Color> Use(string mode)
+        {
+            bool light = mode == "light" || mode == "auto" && SystemLight();
+            if (light == Light) return null;
+            Color[] from = Pal(Light), to = Pal(light);
+            Light = light;
+            Take(to);
+            letters.Clear();
+            try { SetPreferredAppMode(light ? 3 : 2); FlushMenuThemes(); } catch { }
+            var d = new Dictionary<int, Color>();
+            for (int i = 0; i < from.Length; i++) d[from[i].ToArgb()] = to[i];
+            return d;
+        }
+
+        /// <summary>图表色块用的颜色写成文字时：浅色主题下加深，保证看得清。</summary>
+        public static Color Ink(Color c) { return Light ? Mix(c, Color.Black, 0.45f) : c; }
+
+        public static string Face { get { return L.En ? "Segoe UI" : "Microsoft YaHei UI"; } }
+
+        public static Font Brand, Ui, UiBold, Small, Title, Head, Glyph, GlyphBig;
         public static Icon AppIcon;
 
         [DllImport("dwmapi.dll")]
@@ -36,6 +78,8 @@ namespace GeekCleaner
         static extern int SetWindowTheme(IntPtr hwnd, string app, string id);
         [DllImport("uxtheme.dll", EntryPoint = "#135")]
         static extern int SetPreferredAppMode(int mode);
+        [DllImport("uxtheme.dll", EntryPoint = "#136")]
+        static extern void FlushMenuThemes();
         [DllImport("user32.dll")]
         static extern int GetWindowLong(IntPtr hwnd, int index);
         [DllImport("user32.dll")]
@@ -66,19 +110,21 @@ namespace GeekCleaner
 
         public static void Init()
         {
-            using (var g = Graphics.FromHwnd(IntPtr.Zero)) Scale = g.DpiX / 96f;
-            const string f = "Microsoft YaHei UI";
-            Ui = new Font(f, 9f);
-            UiBold = new Font(f, 9f, FontStyle.Bold);
-            Small = new Font(f, 8f);
-            Title = new Font(f, 17f, FontStyle.Bold);
-            Big = new Font("Microsoft YaHei UI", 24f, FontStyle.Bold);
-            Brand = new Font("Segoe UI", 11.5f, FontStyle.Bold);
+            using (var g = Graphics.FromHwnd(IntPtr.Zero)) Scale = g.DpiX / 96f * Prefs.Zoom;
+            string f = Face;
+            float z = Prefs.Zoom;
+            Ui = new Font(f, 9f * z);
+            UiBold = new Font(f, 9f * z, FontStyle.Bold);
+            Small = new Font(f, 8f * z);
+            Title = new Font(f, 17f * z, FontStyle.Bold);
+            Head = new Font(f, 12.5f * z, FontStyle.Bold);
+            Brand = new Font("Segoe UI", 11.5f * z, FontStyle.Bold);
             string gf = "Segoe Fluent Icons";
             using (var t = new Font(gf, 10f)) if (t.Name != gf) gf = "Segoe MDL2 Assets";
-            Glyph = new Font(gf, 10.5f);
-            GlyphBig = new Font(gf, 12.5f);
-            try { SetPreferredAppMode(2); } catch { }
+            Glyph = new Font(gf, 10.5f * z);
+            GlyphBig = new Font(gf, 12.5f * z);
+            Use(Prefs.Get("theme", "auto"));
+            try { SetPreferredAppMode(Light ? 3 : 2); } catch { }
             try
             {
                 using (Stream s = typeof(Theme).Assembly.GetManifestResourceStream("GeekCleaner.app.ico"))
@@ -89,12 +135,12 @@ namespace GeekCleaner
 
         public static void DarkTitle(Form f)
         {
-            try { int v = 1; DwmSetWindowAttribute(f.Handle, 20, ref v, 4); } catch { }
+            try { int v = Light ? 0 : 1; DwmSetWindowAttribute(f.Handle, 20, ref v, 4); } catch { }
         }
 
         public static void DarkScroll(Control c)
         {
-            try { SetWindowTheme(c.Handle, "DarkMode_Explorer", null); } catch { }
+            try { SetWindowTheme(c.Handle, Light ? "Explorer" : "DarkMode_Explorer", null); } catch { }
         }
 
         public static GraphicsPath Round(RectangleF r, float rad)
@@ -135,11 +181,11 @@ namespace GeekCleaner
             var old = g.SmoothingMode;
             g.SmoothingMode = SmoothingMode.AntiAlias;
             RectangleF rf = new RectangleF(r.X + 0.5f, r.Y + 0.5f, r.Width - 1, r.Height - 1);
-            if (state == 0) DrawRound(g, Color.FromArgb(126, 134, 158), rf, r.Width * 0.25f);
+            if (state == 0) DrawRound(g, Light ? Color.FromArgb(118, 128, 150) : Color.FromArgb(126, 134, 158), rf, r.Width * 0.25f);
             else
             {
                 FillRound(g, Accent, rf, r.Width * 0.25f);
-                using (var pen = new Pen(Color.FromArgb(6, 40, 32), Math.Max(1.6f, r.Width * 0.13f)))
+                using (var pen = new Pen(OnAccent, Math.Max(1.6f, r.Width * 0.13f)))
                 {
                     pen.StartCap = pen.EndCap = LineCap.Round;
                     pen.LineJoin = LineJoin.Round;
@@ -156,7 +202,7 @@ namespace GeekCleaner
         }
 
         static readonly Dictionary<string, Bitmap> letters = new Dictionary<string, Bitmap>();
-        static readonly Color[] palette = { Accent, Accent2, Violet, Danger, Warn, Color.FromArgb(244, 114, 182) };
+        static Color[] palette { get { return new[] { Accent, Accent2, Violet, Danger, Warn, Light ? Color.FromArgb(190, 50, 120) : Color.FromArgb(244, 114, 182) }; } }
 
         /// <summary>没有图标的程序：用首字母生成一个彩色占位图标。</summary>
         public static Image LetterIcon(string name)
@@ -359,10 +405,10 @@ namespace GeekCleaner
             Color fg;
             if (Kind == 1)
             {
-                Color bg = down ? Theme.Mix(Theme.Accent, Color.Black, 0.18f) : hot ? Theme.Mix(Theme.Accent, Color.White, 0.25f) : Theme.Accent;
+                Color bg = down ? Theme.Mix(Theme.Accent, Color.Black, 0.18f) : hot ? Theme.Mix(Theme.Accent, Color.White, Theme.Light ? 0.14f : 0.25f) : Theme.Accent;
                 if (!Enabled) bg = Theme.Mix(Theme.Accent, Theme.Bg, 0.75f);
                 Theme.FillRound(g, bg, r, rad);
-                fg = Enabled ? Color.FromArgb(5, 36, 29) : Theme.Sub;
+                fg = Enabled ? Theme.OnAccent : Theme.Sub;
             }
             else if (Kind == 2)
             {
@@ -378,7 +424,7 @@ namespace GeekCleaner
             }
             Font tf = Kind == 1 ? Theme.UiBold : Theme.Ui;
             const TextFormatFlags fl = TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine;
-            Ring(g, rad, Kind == 1 ? Color.FromArgb(5, 36, 29) : Theme.Accent2);     // 绿底上用深色才看得清
+            Ring(g, rad, Kind == 1 ? Theme.OnAccent : Theme.Accent2);     // 绿底上用深色才看得清
             int tw = Text.Length == 0 ? 0 : TextRenderer.MeasureText(g, Text, tf, Size.Empty, fl).Width;
             int x = Math.Max(Theme.S(6), (Width - tw - (Glyph == null ? 0 : Theme.S(18) + (tw > 0 ? Theme.S(5) : 0))) / 2);
             if (Glyph != null)
@@ -404,8 +450,11 @@ namespace GeekCleaner
             AccessibleName = text;
             Cursor = Cursors.Hand;
             Focusable();
-            Size = new Size(TextRenderer.MeasureText(text, Theme.Ui, Size.Empty, TextFormatFlags.NoPadding).Width + Theme.S(28), Theme.S(28));
+            Fit();
         }
+
+        void Fit() { Size = new Size(TextRenderer.MeasureText(Text, Theme.Ui, Size.Empty, TextFormatFlags.NoPadding).Width + Theme.S(28), Theme.S(28)); }
+        public void Say(string t) { if (Text == t) return; Text = t; AccessibleName = t; Fit(); Invalidate(); }
 
         public bool Checked
         {
@@ -523,7 +572,7 @@ namespace GeekCleaner
         }
     }
 
-    /// <summary>左侧导航栏。最后一项固定在底部。上下键切换。</summary>
+    /// <summary>左侧导航栏。最后两项（恢复区、设置）固定在底部。上下键切换。</summary>
     class Sidebar : Flat
     {
         public string[] Items = new string[0], Glyphs = new string[0];
@@ -542,7 +591,7 @@ namespace GeekCleaner
 
         Rectangle ItemRect(int i)
         {
-            int h = Theme.S(40), y = i == Items.Length - 1 ? Height - h - Theme.S(18) : Theme.S(84) + i * Theme.S(43);
+            int h = Theme.S(40), foot = Items.Length - 2, y = i >= foot ? Height - Theme.S(18) - h - (Items.Length - 1 - i) * Theme.S(43) : Theme.S(84) + i * Theme.S(43);
             return new Rectangle(Theme.S(12), y, Width - Theme.S(24), h);
         }
 
@@ -613,6 +662,10 @@ namespace GeekCleaner
         public Action<ListViewItem> CheckToggle;
         public Func<ListViewItem, Image> IconGetter;
         public Func<ListViewItem, int, Color> PillColor;
+        public bool PillInk;                              // 标签用的是图表颜色，浅色主题下文字要加深
+        public Func<ListViewItem, int, float> BarGetter;  // 0–1：在这一列画一根比例条；负数表示不画
+        public Func<ListViewItem, int> HeaderCheck;       // 分组标题前的复选框：0 未选, 1 全选, 2 部分；null 或 -1 表示没有
+        public Action<ListViewItem> HeaderToggle;
         public Func<ListViewItem, string> HeaderGetter;   // 返回非 null 的行画成分组标题（整行一段文字）
         public int FillColumn = -1, SortColumn = -1;
         public bool SortAsc = true;
@@ -755,7 +808,9 @@ namespace GeekCleaner
             base.OnMouseDown(e);
             if (CheckToggle == null || e.Button != MouseButtons.Left || e.X > Theme.S(36)) return;
             ListViewItem it = GetItemAt(Theme.S(8), e.Y);
-            if (it != null && (HeaderGetter == null || HeaderGetter(it) == null)) { CheckToggle(it); InvalidateRow(it.Index); }
+            if (it == null) return;
+            if (HeaderGetter == null || HeaderGetter(it) == null) { CheckToggle(it); InvalidateRow(it.Index); }
+            else if (HeaderToggle != null) { HeaderToggle(it); Invalidate(); }
         }
 
         protected override void OnKeyDown(KeyEventArgs e)
@@ -769,6 +824,7 @@ namespace GeekCleaner
                 return;
             }
             if (e.KeyCode != Keys.Space || CheckToggle == null) return;
+            if (HeaderToggle != null && SelectedIndices.Count == 1 && HeaderGetter(Items[SelectedIndices[0]]) != null) { HeaderToggle(Items[SelectedIndices[0]]); Invalidate(); e.Handled = true; return; }
             // 多选时统一设为同一状态（以第一行的相反状态为准）
             bool first = true, target = true;
             foreach (int i in SelectedIndices)
@@ -807,14 +863,16 @@ namespace GeekCleaner
                 Rectangle hr = e.Item.Bounds;
                 using (var b = new SolidBrush(e.Item.Selected ? Theme.Sel : Theme.Bg)) g.FillRectangle(b, hr);
                 using (var p = new Pen(Theme.Border)) g.DrawLine(p, hr.Left, hr.Bottom - 1, hr.Right, hr.Bottom - 1);
-                TextRenderer.DrawText(g, hdr, Theme.UiBold, new Rectangle(hr.X + Theme.S(10), hr.Y + Theme.S(6), hr.Width - Theme.S(20), hr.Height - Theme.S(6)),
+                int hx = hr.X + Theme.S(10), hc = HeaderCheck == null ? -1 : HeaderCheck(e.Item);
+                if (hc >= 0) { int cs = Theme.S(16); Theme.DrawCheck(g, new Rectangle(hx, hr.Y + Theme.S(3) + (hr.Height - cs) / 2, cs, cs), hc); hx += cs + Theme.S(10); }
+                TextRenderer.DrawText(g, hdr, Theme.UiBold, new Rectangle(hx, hr.Y + Theme.S(6), hr.Right - hx - Theme.S(10), hr.Height - Theme.S(6)),
                     Theme.Accent2, TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
                 return;
             }
             if (e.ColumnIndex == 0) r.Width = Columns[0].Width;
             bool sel = e.Item.Selected, hot = e.ItemIndex == hover;
             using (var b = new SolidBrush(sel ? Theme.Sel : hot ? Theme.Panel : Theme.Bg)) g.FillRectangle(b, r);
-            using (var p = new Pen(Color.FromArgb(26, 29, 40))) g.DrawLine(p, r.Left, r.Bottom - 1, r.Right, r.Bottom - 1);
+            using (var p = new Pen(Theme.Line)) g.DrawLine(p, r.Left, r.Bottom - 1, r.Right, r.Bottom - 1);
 
             if (Focused && KeyNavFilter.On && (e.ItemState & ListViewItemStates.Focused) != 0)
                 using (var b = new SolidBrush(Theme.Accent2))
@@ -870,8 +928,21 @@ namespace GeekCleaner
                 g.SmoothingMode = SmoothingMode.AntiAlias;
                 Theme.FillRound(g, Color.FromArgb(36, pill), pr, ph / 2f);
                 g.SmoothingMode = old;
-                TextRenderer.DrawText(g, text, Theme.Small, Rectangle.Round(pr), pill,
+                TextRenderer.DrawText(g, text, Theme.Small, Rectangle.Round(pr), PillInk ? Theme.Ink(pill) : pill,
                     TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
+                return;
+            }
+            float bar = BarGetter == null ? -1 : BarGetter(e.Item, e.ColumnIndex);
+            if (bar >= 0)
+            {
+                int tw = Theme.S(44), bh = Theme.S(6);
+                var track = new RectangleF(tr.X, r.Y + (r.Height - bh) / 2f, Math.Max(1, tr.Width - tw - Theme.S(8)), bh);
+                var old = g.SmoothingMode;
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                Theme.FillRound(g, Theme.PanelHi, track, bh / 2f);
+                if (bar > 0) Theme.FillRound(g, Theme.Accent2, new RectangleF(track.X, track.Y, Math.Max(bh, track.Width * Math.Min(1f, bar)), bh), bh / 2f);
+                g.SmoothingMode = old;
+                TextRenderer.DrawText(g, text, Theme.Small, new Rectangle(tr.Right - tw, tr.Y, tw, tr.Height), Theme.Sub, TextFormatFlags.VerticalCenter | TextFormatFlags.Right | TextFormatFlags.NoPadding | TextFormatFlags.SingleLine);
                 return;
             }
             TextFormatFlags fl = TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding;

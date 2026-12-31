@@ -32,7 +32,7 @@ namespace GeekCleaner
         public LeftoverForm(string appName, List<LeftoverItem> found, List<string> blocked)
         {
             items = found.OrderBy(i => i.Warn.Length > 0 ? 0 : 1).ThenBy(i => i.Group).ThenBy(i => Order(i.Kind)).ToList();
-            Text = "清除残留";
+            Text = L.T("清除残留");
             Font = Theme.Ui;
             BackColor = Theme.Bg;
             ForeColor = Theme.Text;
@@ -46,12 +46,11 @@ namespace GeekCleaner
 
             var head = new Panel { Dock = DockStyle.Top, Height = Theme.S(92), BackColor = Theme.Bg };
             int warnCount = items.Count(i => i.Warn.Length > 0);
-            head.Controls.Add(new Label { Text = "「" + appName + "」留下了 " + items.Count + " 项", Font = Theme.Title, AutoSize = false, AutoEllipsis = true, UseMnemonic = false,
+            head.Controls.Add(new Label { Text = L.F("「{0}」留下了 {1} 项", appName, items.Count), Font = Theme.Title, AutoSize = false, AutoEllipsis = true, UseMnemonic = false,
                 Bounds = new Rectangle(Theme.S(24), Theme.S(16), Theme.S(980), Theme.S(36)), Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right });
             var sub = new Label
             {
-                Text = "已勾选的都属于它，可以放心清除，" + Quarantine.RetainDays + " 天内能恢复。" + (warnCount > 0 ? "有 " + warnCount + " 项拿不准，没有勾选，请看说明。" : "") +
-                       (blocked != null && blocked.Count > 0 ? "已避开 " + blocked.Count + " 个受保护的位置。" : ""),
+                Text = L.F("已勾选的都属于它，可以放心清除，{0} 天内能恢复。{1}{2}", Quarantine.RetainDays, (warnCount > 0 ? L.F("有 {0} 项拿不准，没有勾选，请看说明。", warnCount) : ""), (blocked != null && blocked.Count > 0 ? L.F("已避开 {0} 个受保护的位置。", blocked.Count) : "")),
                 ForeColor = Theme.Sub, AutoSize = true, Location = new Point(Theme.S(26), Theme.S(56))
             };
             head.Controls.Add(sub);
@@ -59,9 +58,9 @@ namespace GeekCleaner
 
             lv.Dock = DockStyle.Fill;
             lv.RowHeight(Theme.S(46));
-            lv.Columns.Add("项目", Theme.S(520));
-            lv.Columns.Add("类型", Theme.S(100));
-            lv.Columns.Add("大小", Theme.S(90), HorizontalAlignment.Right);
+            lv.Columns.Add(L.T("项目"), Theme.S(520));
+            lv.Columns.Add(L.T("类型"), Theme.S(100));
+            lv.Columns.Add(L.T("大小"), Theme.S(90), HorizontalAlignment.Right);
             lv.FillColumn = 0;
             lv.HeaderGetter = li => li.Tag as string;
             lv.CheckGetter = li => { var it = li.Tag as LeftoverItem; return it != null && it.Checked; };
@@ -73,7 +72,7 @@ namespace GeekCleaner
             foreach (var it in items)
             {
                 int grp = it.Warn.Length > 0 ? -1 : it.Group;
-                if (grp != last) { last = grp; lv.Items.Add(new ListViewItem(new[] { "", "", "" }) { Tag = grp < 0 ? "拿不准的" : LeftoverItem.GroupNames[grp] }); }
+                if (grp != last) { last = grp; lv.Items.Add(new ListViewItem(new[] { "", "", "" }) { Tag = grp < 0 ? L.T("拿不准的") : LeftoverItem.GroupNames[grp] }); }
                 lv.Items.Add(new ListViewItem(new[] { it.Display, it.TypeText, it.Size >= 0 ? Util.FormatSize(it.Size) : "" }) { Tag = it });
             }
             lv.EndUpdate();
@@ -81,10 +80,10 @@ namespace GeekCleaner
             wrap.Controls.Add(lv);
 
             var foot = new Panel { Dock = DockStyle.Bottom, Height = Theme.S(64), BackColor = Theme.Bg };
-            var bAll = new Btn("选中推荐项", null, 0);
-            var bNone = new Btn("全不选", null, 0);
-            var bDel = new Btn("清除", null, 1);
-            var bCancel = new Btn("取消", null, 0);
+            var bAll = new Btn(L.T("选中推荐项"), null, 0);
+            var bNone = new Btn(L.T("全不选"), null, 0);
+            var bDel = new Btn(L.T("清除"), null, 1);
+            var bCancel = new Btn(L.T("取消"), null, 0);
             int y = Theme.S(15);
             bAll.Location = new Point(Theme.S(24), y);
             bNone.Location = new Point(bAll.Right + Theme.S(8), y);
@@ -109,8 +108,8 @@ namespace GeekCleaner
                 if (Selected.Count == 0) return;
                 // 列表本身就是确认；只有量特别大时再问一次
                 long bytes = Selected.Where(i => i.Kind == LeftKind.Dir || i.Kind == LeftKind.File).Sum(i => Math.Max(0, i.Size));
-                if (bytes >= 50L << 30 && !Dlg.Ask(this, "要清除的文件有 " + Util.FormatSize(bytes) + "，确定吗？",
-                        string.Join("\n", Selected.Where(i => i.Size > 0).OrderByDescending(i => i.Size).Take(6).Select(i => "· " + i.FsPath + "　" + Util.FormatSize(i.Size)).ToArray()) + "\n\n请确认里面没有游戏库或你自己的数据。", "清除", true)) return;
+                if (bytes >= 50L << 30 && !Dlg.Ask(this, L.F("要清除的文件有 {0}，确定吗？", Util.FormatSize(bytes)),
+                        L.F("{0}\n\n请确认里面没有游戏库或你自己的数据。", string.Join("\n", Selected.Where(i => i.Size > 0).OrderByDescending(i => i.Size).Take(6).Select(i => L.F("· {0}　{1}", i.FsPath, Util.FormatSize(i.Size))).ToArray())), L.T("清除"), true)) return;
                 DialogResult = DialogResult.OK;
             };
 
@@ -132,7 +131,7 @@ namespace GeekCleaner
         {
             long b = items.Where(i => i.Checked && (i.Kind == LeftKind.Dir || i.Kind == LeftKind.File)).Sum(i => Math.Max(0, i.Size));
 int n = items.Count(i => i.Checked);
-            sum.Text = "已选 " + n + " / " + items.Count + (b > 0 ? "，文件 " + Util.FormatSize(b) : "");
+            sum.Text = L.F("已选 {0} / {1}{2}", n, items.Count, (b > 0 ? L.F("，文件 {0}", Util.FormatSize(b)) : ""));
             if (del != null) del.Enabled = n > 0;
         }
     }
@@ -164,8 +163,8 @@ int n = items.Count(i => i.Checked);
 
         static string Short(LeftoverItem it)
         {
-            if (Used(it)) return "使用记录";
-            string s = it.Kind == LeftKind.RegValue ? (it.ValueName == "" ? "(默认)" : it.ValueName) : it.Kind == LeftKind.RegKey ? it.KeyPath : it.FsPath ?? it.ValueName ?? "";
+            if (Used(it)) return L.T("使用记录");
+            string s = it.Kind == LeftKind.RegValue ? (it.ValueName == "" ? L.T("(默认)") : it.ValueName) : it.Kind == LeftKind.RegKey ? it.KeyPath : it.FsPath ?? it.ValueName ?? "";
             int i = it.Kind == LeftKind.RegValue ? -1 : s.TrimEnd('\\').LastIndexOf('\\');
             return i >= 0 ? s.Substring(i + 1) : s;
         }
@@ -191,43 +190,43 @@ int n = items.Count(i => i.Checked);
             }
             if (Data.Left.Count > 0)
             {
-                Txt(g, "没有清掉的", Theme.UiBold, Theme.Warn, x, y, w, S(24));
+                Txt(g, L.T("没有清掉的"), Theme.UiBold, Theme.Warn, x, y, w, S(24));
                 y += S(28);
                 foreach (var l in Data.Left.Take(30)) y = Row(g, x, y, w, l[0], l[1], Theme.Warn);
                 y += S(20);
             }
             if (Data.Ask.Count > 0)
             {
-                Txt(g, "要你决定的", Theme.UiBold, Theme.Text, x, y, w, S(24));
+                Txt(g, L.T("要你决定的"), Theme.UiBold, Theme.Text, x, y, w, S(24));
                 y += S(28);
                 foreach (var a in Data.Ask.Take(30))
                 {
                     var it = a;
                     Line(g, x, y, w);
                     int right = x + w;
-                    right -= Button(g, it.Kind == LeftKind.Proxy ? "改回直连" : "清除", 0, right, y + S(26), delegate { Remove(it); }) + S(8);
-                    right -= Button(g, "保留", 0, right, y + S(26), delegate { Keep(it); }) + S(12);
+                    right -= Button(g, it.Kind == LeftKind.Proxy ? L.T("改回直连") : L.T("清除"), 0, right, y + S(26), delegate { Remove(it); }) + S(8);
+                    right -= Button(g, L.T("保留"), 0, right, y + S(26), delegate { Keep(it); }) + S(12);
                     Txt(g, Short(it), Theme.Ui, Theme.Text, x, y + S(7), right - x, S(20));
-                    Txt(g, it.Warn + "  ·  " + it.TypeText + (it.Size > 0 ? "，" + Util.FormatSize(it.Size) : ""), Theme.Small, Theme.Warn, x, y + S(27), right - x, S(18));
+                    Txt(g, it.Warn + "  ·  " + it.TypeText + (it.Size > 0 ? L.F("，{0}", Util.FormatSize(it.Size)) : ""), Theme.Small, Theme.Warn, x, y + S(27), right - x, S(18));
                     y += S(52);
                 }
                 y += S(20);
             }
             if (Data.Done.Count > 0)
             {
-                Txt(g, "清除了什么", Theme.UiBold, Theme.Text, x, y, w, S(24));
-                if (Data.Done.Count > 6) Button(g, all ? "收起" : "全部显示", 0, x + w, y + S(12), delegate { all = !all; Rebuild(); });
+                Txt(g, L.T("清除了什么"), Theme.UiBold, Theme.Text, x, y, w, S(24));
+                if (Data.Done.Count > 6) Button(g, all ? L.T("收起") : L.T("全部显示"), 0, x + w, y + S(12), delegate { all = !all; Rebuild(); });
                 y += S(30);
-                foreach (var d in Data.Done.OrderBy(d => d.Group).Take(all ? 400 : 6)) y = Row(g, x, y, w, Short(d), d.TypeText + "  ·  " + (Used(d) ? "Windows 记下的打开次数" : d.Display) + (d.Detail.Length > 0 ? "  ·  " + d.Detail : ""), Theme.Sub);
-                if (all && Data.Done.Count > 400) { Txt(g, "还有 " + (Data.Done.Count - 400) + " 项没有显示", Theme.Small, Theme.Sub, x, y, w, S(26)); y += S(26); }
+                foreach (var d in Data.Done.OrderBy(d => d.Group).Take(all ? 400 : 6)) y = Row(g, x, y, w, Short(d), d.TypeText + "  ·  " + (Used(d) ? L.T("Windows 记下的打开次数") : d.Display) + (d.Detail.Length > 0 ? "  ·  " + d.Detail : ""), Theme.Sub);
+                if (all && Data.Done.Count > 400) { Txt(g, L.F("还有 {0} 项没有显示", (Data.Done.Count - 400)), Theme.Small, Theme.Sub, x, y, w, S(26)); y += S(26); }
                 y += S(16);
             }
             if (Data.Batches.Count > 0)
             {
                 Line(g, x, y, w);
                 y += S(8);
-                int bw = Data.Erased ? 0 : Button(g, "现在永久抹除", 0, x + w, y + S(18), Erase);
-                Txt(g, Data.Erased ? "已永久抹除，没有留下备份。" : "备份" + (Data.Done.Sum(d => Math.Max(0, d.Size)) >= 1 << 20 ? "占用 " + Util.FormatSize(Data.Done.Sum(d => Math.Max(0, d.Size))) + "，" : " ") + Quarantine.RetainDays + " 天后自动删除。在此之前可以全部恢复。", Theme.Ui, Theme.Sub, x, y, w - bw - S(12), S(36));
+                int bw = Data.Erased ? 0 : Button(g, L.T("现在永久抹除"), 0, x + w, y + S(18), Erase);
+                Txt(g, Data.Erased ? L.T("已永久抹除，没有留下备份。") : L.F("备份{0}{1} 天后自动删除。在此之前可以全部恢复。", (Data.Done.Sum(d => Math.Max(0, d.Size)) >= 1 << 20 ? L.F("占用 {0}，", Util.FormatSize(Data.Done.Sum(d => Math.Max(0, d.Size)))) : " "), Quarantine.RetainDays), Theme.Ui, Theme.Sub, x, y, w - bw - S(12), S(36));
                 y += S(44);
             }
             return y + S(12);

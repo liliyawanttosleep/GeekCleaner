@@ -13,7 +13,7 @@ namespace GeekCleaner
     /// </summary>
     static class Knowledge
     {
-        public static readonly string[] LevelNames = { "不要删", "常用", "一般", "长期不用" };
+        public static readonly string[] LevelNames = { L.T("不要删"), L.T("常用"), L.T("一般"), L.T("长期不用") };
 
         // ---------------- 用途：把细分类归成十类，供筛选；用户改过的优先 ----------------
 
@@ -29,6 +29,9 @@ namespace GeekCleaner
             G("聊天|会议|meeting|chat", "聊天会议"), G("驱动|运行库|driver|runtime|redistributable", "系统和驱动"), G("清理|压缩|转换|工具|管理器|tool|clean|convert|zip", "工具")
         };
         static KeyValuePair<Regex, string> G(string re, string g) { return new KeyValuePair<Regex, string>(new Regex(re, RegexOptions.IgnoreCase), g); }
+
+        /// <summary>用途在程序内部和设置文件里一律用中文，显示时才翻译。</summary>
+        public static string Show(string s) { return L.T(s); }
 
         static Dictionary<string, string> own;
         static string OwnFile { get { return Path.Combine(Util.DataRoot, "categories.txt"); } }
@@ -53,7 +56,7 @@ namespace GeekCleaner
             if (Own().TryGetValue(OwnKey(a), out g)) return g;
             foreach (var m in map) if (m.Key.IsMatch(a.Category)) return m.Value;
             foreach (var m in byName) if (m.Key.IsMatch(a.Name + " " + a.Function)) return m.Value;     // 没有规则的程序，看名称和说明
-            return "其他";
+            return "其他";     //KEEP
         }
 
         public static void SetGroup(AppEntry a, string g)
@@ -210,32 +213,32 @@ namespace GeekCleaner
 
             if (steamGame && !Regex.IsMatch(a.Name, "wallpaper engine", RegexOptions.IgnoreCase))
             {
-                a.Category = "游戏";
-                a.Function = "Steam 游戏";
+                a.Category = "游戏";     //KEEP
+                a.Function = L.T("Steam 游戏");
             }
             else
             {
                 foreach (var r in rules) if (r.Re.IsMatch(hay)) { hit = r; break; }
-                if (hit != null) { a.Category = hit.Cat; a.Function = hit.Func; }
+                if (hit != null) { a.Category = hit.Cat; a.Function = L.T(hit.Func); }
                 else if (IsGameDir(a.InstallLocation))
                 {
-                    a.Category = "游戏";
-                    a.Function = "游戏" + (a.Description.Length > 0 && !Same(a.Description, a.Name) ? "：" + a.Description : "");
+                    a.Category = "游戏";     //KEEP
+                    a.Function = L.F("游戏{0}", (a.Description.Length > 0 && !Same(a.Description, a.Name) ? L.F("：{0}", a.Description) : ""));
                 }
                 else if (a.Kind == AppKind.Store)
                 {
-                    a.Category = "商店应用";
-                    a.Function = "微软商店应用" + (a.Description.Length > 0 ? "：" + a.Description : "");
+                    a.Category = "商店应用";     //KEEP
+                    a.Function = L.F("微软商店应用{0}", (a.Description.Length > 0 ? L.F("：{0}", a.Description) : ""));
                 }
                 else
                 {
-                    a.Category = "其他";
-                    a.Function = a.Description.Length > 0 && !Same(a.Description, a.Name) ? a.Description : "用途未知";
+                    a.Category = "其他";     //KEEP
+                    a.Function = a.Description.Length > 0 && !Same(a.Description, a.Name) ? a.Description : L.T("用途未知");
                 }
                 // 规则命中的是笼统描述时，补上程序自己的文件说明
                 if (hit != null && a.Description.Length > 0 && !Same(a.Description, a.Name) && a.Description.Length <= 40 &&
                     (hit.Cat == "辅助组件" || hit.Cat == "硬件驱动" || hit.Cat == "外设/硬件工具" || hit.Cat == "游戏" || hit.Cat == "游戏平台"))
-                    a.Function += "：" + a.Description;
+                    a.Function += L.F("：{0}", a.Description);
             }
 
             Rate(a, hit);
@@ -255,35 +258,35 @@ namespace GeekCleaner
         static void Rate(AppEntry a, Rule hit)
         {
             int lvl = 2;
-            string why = "普通程序，按使用情况决定是否保留";
+            string why = L.T("普通程序，按使用情况决定是否保留");
             int floor = hit != null ? hit.Floor : -1;
 
             if (floor == 0)
             {
                 lvl = 0;
-                why = "属于「" + a.Category + "」，系统或其他程序依赖它，卸载可能导致硬件 / 软件工作异常";
+                why = L.F("属于「{0}」，系统或其他程序依赖它，卸载可能导致硬件 / 软件工作异常", Show(a.Category));
             }
             else if (a.Category == "游戏平台" && HostsGames(a))
             {
                 lvl = 0;
-                why = "本机还有游戏由它管理，卸载会连带让这些游戏无法启动（甚至被一并删除）";
+                why = L.T("本机还有游戏由它管理，卸载会连带让这些游戏无法启动（甚至被一并删除）");
             }
             else if (a.IdleDays >= 0 && a.IdleDays <= 30)
             {
                 lvl = 1;
-                why = "最近一个月用过（" + a.UsedText + "）";
+                why = L.F("最近一个月用过（{0}）", a.UsedText);
             }
             else if (floor == 1)
             {
                 lvl = 1;
-                why = "「" + a.Category + "」类常用基础软件";
+                why = L.F("「{0}」类常用基础软件", Show(a.Category));
             }
 
             // 长期不用的才降为“可清理”（核心类不降）
             if (lvl != 0 && (a.Advice == 1 || a.Advice == 2))
             {
                 lvl = 3;
-                why = a.AdviceWhy + (a.Size > 0 ? "，占用 " + Util.FormatSize(a.Size) : "");
+                why = a.AdviceWhy + (a.Size > 0 ? L.F("，占用 {0}", Util.FormatSize(a.Size)) : "");
             }
             a.Importance = lvl;
             a.ImportanceWhy = why;

@@ -9,8 +9,8 @@ using System.Threading;
 [assembly: System.Reflection.AssemblyTitle("GeekCleaner")]
 [assembly: System.Reflection.AssemblyProduct("GeekCleaner")]
 [assembly: System.Reflection.AssemblyDescription("Windows uninstaller and disk cleaner")]
-[assembly: System.Reflection.AssemblyVersion("0.8.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("0.8.0.0")]
+[assembly: System.Reflection.AssemblyVersion("0.9.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("0.9.0.0")]
 
 namespace GeekCleaner
 {
@@ -51,7 +51,7 @@ namespace GeekCleaner
             v /= 1024;
             if (v < 1024) return v.ToString("0.0") + " MB";
             v /= 1024;
-            return v.ToString("0.00") + " GB";
+            return v < 1024 ? v.ToString("0.00") + " GB" : (v / 1024).ToString("0.00") + " TB";
         }
 
         /// <summary>规范化路径：去引号、展开环境变量、去掉结尾反斜杠。无效返回 null。</summary>
@@ -191,9 +191,9 @@ namespace GeekCleaner
         static void ScheduleOrFail(string path, List<string> failed, bool rebootFallback)
         {
             if (rebootFallback && Native.MoveFileEx(path, null, 4))
-                failed.Add(path + "  （被占用，已安排在重启后删除）");
+                failed.Add(L.F("{0}  （被占用，已安排在重启后删除）", path));
             else
-                failed.Add(path + "  （无法删除）");
+                failed.Add(L.F("{0}  （无法删除）", path));
         }
 
         /// <summary>

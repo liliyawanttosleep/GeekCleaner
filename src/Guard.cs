@@ -45,7 +45,7 @@ namespace GeekCleaner
         // 平台/游戏库的典型文件夹名（在盘符根目录或 Program Files 下）
         static readonly string[] LibNames = {
             "Steam", "SteamLibrary", "Epic Games", "WeGameApps", "WeGame", "XboxGames", "GOG Games", "GOG Galaxy",
-            "EA Games", "Origin Games", "Ubisoft", "Ubisoft Game Launcher", "Battle.net", "Riot Games", "Games", "Game", "游戏"
+            "EA Games", "Origin Games", "Ubisoft", "Ubisoft Game Launcher", "Battle.net", "Riot Games", "Games", "Game", L.T("游戏")
         };
 
         public static void Reset() { lock (sync) { roots = null; steamLibs = null; } }
@@ -255,17 +255,17 @@ namespace GeekCleaner
         {
             why = "";
             string p = Util.Norm(dir);
-            if (p == null || !Util.IsSafePath(p)) { why = "系统或受保护的目录"; return 2; }
+            if (p == null || !Util.IsSafePath(p)) { why = L.T("系统或受保护的目录"); return 2; }
             foreach (string r in LauncherRoots())
             {
-                if (Util.IsUnder(r, p)) { why = "是游戏平台/游戏库目录（" + r + "）或其上级"; return 2; }
+                if (Util.IsUnder(r, p)) { why = L.F("是游戏平台/游戏库目录（{0}）或其上级", r); return 2; }
             }
             // 含有 steamapps 之类的平台结构
             try
             {
                 if (Directory.Exists(Path.Combine(p, "steamapps")) || File.Exists(Path.Combine(p, "steam.exe")) ||
                     File.Exists(Path.Combine(p, "libraryfolder.vdf")))
-                { why = "里面是 Steam 平台或游戏库"; return 2; }
+                { why = L.T("里面是 Steam 平台或游戏库"); return 2; }
             }
             catch { }
             // 里面还装着别的程序
@@ -277,7 +277,7 @@ namespace GeekCleaner
                 if (self != null && string.Equals(o.InstallLocation, self.InstallLocation, StringComparison.OrdinalIgnoreCase)) continue;
                 if (Util.IsUnder(o.InstallLocation, p))
                 {
-                    why = "里面还装着其他程序「" + o.Name + "」";
+                    why = L.F("里面还装着其他程序「{0}」", o.Name);
                     return 2;
                 }
             }

@@ -61,33 +61,33 @@ namespace GeekCleaner
         public const string OwnPrefix = "GeekCleaner.Open.";
 
         public static readonly string[][] Groups = {
-            new[] { "网页浏览器", "http|网页链接 (http)", "https|网页链接 (https)", ".html|网页文件", ".htm|网页文件" },
-            new[] { "电子邮件", "mailto|邮件地址链接" },
-            new[] { "PDF 文档", ".pdf|PDF 文档" },
-            new[] { "表格", ".xlsx|Excel 工作簿", ".xls|Excel 97-2003 工作簿", ".csv|逗号分隔的表格" },
-            new[] { "文字文档", ".docx|Word 文档", ".doc|Word 97-2003 文档", ".rtf|RTF 富文本" },
-            new[] { "演示文稿", ".pptx|PowerPoint 演示文稿", ".ppt|PowerPoint 97-2003 演示文稿" },
-            new[] { "纯文本与代码", ".txt|文本文件", ".md|Markdown 文档", ".log|日志文件", ".json|JSON 数据", ".xml|XML 数据", ".ini|配置文件" },
-            new[] { "图片", ".jpg|JPEG 图片", ".jpeg|JPEG 图片", ".png|PNG 图片", ".gif|GIF 动图", ".webp|WebP 图片", ".bmp|BMP 图片", ".heic|HEIC 照片" },
-            new[] { "视频", ".mp4|MP4 视频", ".mkv|MKV 视频", ".avi|AVI 视频", ".mov|MOV 视频", ".wmv|WMV 视频", ".flv|FLV 视频", ".webm|WebM 视频" },
-            new[] { "音频", ".mp3|MP3 音频", ".flac|FLAC 无损音频", ".wav|WAV 音频", ".m4a|M4A 音频", ".aac|AAC 音频", ".ogg|OGG 音频", ".wma|WMA 音频" },
-            new[] { "压缩包", ".zip|ZIP 压缩包", ".rar|RAR 压缩包", ".7z|7z 压缩包", ".tar|TAR 归档", ".gz|GZ 压缩包", ".tgz|TGZ 压缩包", ".xz|XZ 压缩包", ".bz2|BZ2 压缩包" },
-            new[] { "电子书", ".epub|EPUB 电子书", ".mobi|MOBI 电子书" },
+            new[] { L.T("网页浏览器"), L.T("http|网页链接 (http)"), L.T("https|网页链接 (https)"), L.T(".html|网页文件"), L.T(".htm|网页文件") },
+            new[] { L.T("电子邮件"), L.T("mailto|邮件地址链接") },
+            new[] { L.T("PDF 文档"), L.T(".pdf|PDF 文档") },
+            new[] { L.T("表格"), L.T(".xlsx|Excel 工作簿"), L.T(".xls|Excel 97-2003 工作簿"), L.T(".csv|逗号分隔的表格") },
+            new[] { L.T("文字文档"), L.T(".docx|Word 文档"), L.T(".doc|Word 97-2003 文档"), L.T(".rtf|RTF 富文本") },
+            new[] { L.T("演示文稿"), L.T(".pptx|PowerPoint 演示文稿"), L.T(".ppt|PowerPoint 97-2003 演示文稿") },
+            new[] { L.T("纯文本与代码"), L.T(".txt|文本文件"), L.T(".md|Markdown 文档"), L.T(".log|日志文件"), L.T(".json|JSON 数据"), L.T(".xml|XML 数据"), L.T(".ini|配置文件") },
+            new[] { L.T("图片"), L.T(".jpg|JPEG 图片"), L.T(".jpeg|JPEG 图片"), L.T(".png|PNG 图片"), L.T(".gif|GIF 动图"), L.T(".webp|WebP 图片"), L.T(".bmp|BMP 图片"), L.T(".heic|HEIC 照片") },
+            new[] { L.T("视频"), L.T(".mp4|MP4 视频"), L.T(".mkv|MKV 视频"), L.T(".avi|AVI 视频"), L.T(".mov|MOV 视频"), L.T(".wmv|WMV 视频"), L.T(".flv|FLV 视频"), L.T(".webm|WebM 视频") },
+            new[] { L.T("音频"), L.T(".mp3|MP3 音频"), L.T(".flac|FLAC 无损音频"), L.T(".wav|WAV 音频"), L.T(".m4a|M4A 音频"), L.T(".aac|AAC 音频"), L.T(".ogg|OGG 音频"), L.T(".wma|WMA 音频") },
+            new[] { L.T("压缩包"), L.T(".zip|ZIP 压缩包"), L.T(".rar|RAR 压缩包"), L.T(".7z|7z 压缩包"), L.T(".tar|TAR 归档"), L.T(".gz|GZ 压缩包"), L.T(".tgz|TGZ 压缩包"), L.T(".xz|XZ 压缩包"), L.T(".bz2|BZ2 压缩包") },
+            new[] { L.T("电子书"), L.T(".epub|EPUB 电子书"), L.T(".mobi|MOBI 电子书") },
         };
 
         /// <summary>常见程序的主程序名：即使它们没有在系统里登记这种格式，也列出来供选择。</summary>
         static readonly Dictionary<string, string[]> KnownExe = new Dictionary<string, string[]> {
-            { "网页浏览器", new[] { "chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "360se.exe", "360chrome.exe", "QQBrowser.exe", "SogouExplorer.exe", "opera.exe", "vivaldi.exe" } },
-            { "PDF 文档", new[] { "SumatraPDF.exe", "Acrobat.exe", "AcroRd32.exe", "FoxitPDFReader.exe", "FoxitPhantomPDF.exe", "PDFXEdit.exe", "chrome.exe", "msedge.exe", "firefox.exe", "wps.exe" } },
-            { "表格", new[] { "EXCEL.EXE", "et.exe", "wps.exe", "scalc.exe", "soffice.exe" } },
-            { "文字文档", new[] { "WINWORD.EXE", "wps.exe", "swriter.exe", "soffice.exe" } },
-            { "演示文稿", new[] { "POWERPNT.EXE", "wpp.exe", "wps.exe", "simpress.exe", "soffice.exe" } },
-            { "纯文本与代码", new[] { "notepad++.exe", "Code.exe", "sublime_text.exe", "notepad.exe", "Typora.exe", "Obsidian.exe" } },
-            { "图片", new[] { "Honeyview.exe", "i_view64.exe", "xnviewmp.exe", "ImageGlass.exe", "FastStone Image Viewer.exe", "Photoshop.exe", "mspaint.exe" } },
-            { "视频", new[] { "PotPlayerMini64.exe", "PotPlayerMini.exe", "vlc.exe", "mpc-hc64.exe", "mpc-be64.exe", "mpv.exe", "KMPlayer64X.exe", "QQPlayer.exe" } },
-            { "音频", new[] { "foobar2000.exe", "PotPlayerMini64.exe", "vlc.exe", "cloudmusic.exe", "QQMusic.exe", "AIMP.exe", "MusicBee.exe", "mpv.exe" } },
-            { "压缩包", new[] { "7zFM.exe", "WinRAR.exe", "Bandizip.exe", "360zip.exe", "HaoZip.exe", "PeaZip.exe" } },
-            { "电子书", new[] { "SumatraPDF.exe", "calibre.exe", "ebook-viewer.exe" } },
+            { L.T("网页浏览器"), new[] { "chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "360se.exe", "360chrome.exe", "QQBrowser.exe", "SogouExplorer.exe", "opera.exe", "vivaldi.exe" } },
+            { L.T("PDF 文档"), new[] { "SumatraPDF.exe", "Acrobat.exe", "AcroRd32.exe", "FoxitPDFReader.exe", "FoxitPhantomPDF.exe", "PDFXEdit.exe", "chrome.exe", "msedge.exe", "firefox.exe", "wps.exe" } },
+            { L.T("表格"), new[] { "EXCEL.EXE", "et.exe", "wps.exe", "scalc.exe", "soffice.exe" } },
+            { L.T("文字文档"), new[] { "WINWORD.EXE", "wps.exe", "swriter.exe", "soffice.exe" } },
+            { L.T("演示文稿"), new[] { "POWERPNT.EXE", "wpp.exe", "wps.exe", "simpress.exe", "soffice.exe" } },
+            { L.T("纯文本与代码"), new[] { "notepad++.exe", "Code.exe", "sublime_text.exe", "notepad.exe", "Typora.exe", "Obsidian.exe" } },
+            { L.T("图片"), new[] { "Honeyview.exe", "i_view64.exe", "xnviewmp.exe", "ImageGlass.exe", "FastStone Image Viewer.exe", "Photoshop.exe", "mspaint.exe" } },
+            { L.T("视频"), new[] { "PotPlayerMini64.exe", "PotPlayerMini.exe", "vlc.exe", "mpc-hc64.exe", "mpc-be64.exe", "mpv.exe", "KMPlayer64X.exe", "QQPlayer.exe" } },
+            { L.T("音频"), new[] { "foobar2000.exe", "PotPlayerMini64.exe", "vlc.exe", "cloudmusic.exe", "QQMusic.exe", "AIMP.exe", "MusicBee.exe", "mpv.exe" } },
+            { L.T("压缩包"), new[] { "7zFM.exe", "WinRAR.exe", "Bandizip.exe", "360zip.exe", "HaoZip.exe", "PeaZip.exe" } },
+            { L.T("电子书"), new[] { "SumatraPDF.exe", "calibre.exe", "ebook-viewer.exe" } },
         };
 
         static readonly string[] HostNames = { "rundll32.exe", "dllhost.exe", "explorer.exe", "openwith.exe", "launchwinapp.exe", "cmd.exe", "wscript.exe" };
@@ -542,12 +542,12 @@ namespace GeekCleaner
 
         public static string Set(FileType t, Handler h)
         {
-            if (h.Exe == null && h.Aumid == null) return "这个程序信息不完整。";
+            if (h.Exe == null && h.Aumid == null) return L.T("这个程序信息不完整。");
             string ext = t.Ext;
             string old = UserProgId(ext) ?? ClassDefault(ext) ?? "";
             string pid;
             try { pid = EnsureProgId(h); }
-            catch (Exception ex) { return "无法登记程序：" + ex.Message; }
+            catch (Exception ex) { return L.F("无法登记程序：{0}", ex.Message); }
 
             if (!t.IsProtocol)
             {
@@ -560,7 +560,7 @@ namespace GeekCleaner
                     }
                     using (var ow = Registry.CurrentUser.CreateSubKey(FileExts + ext + @"\OpenWithProgids")) ow.SetValue(pid, "");
                 }
-                catch (Exception ex) { return "写入失败：" + ex.Message; }
+                catch (Exception ex) { return L.F("写入失败：{0}", ex.Message); }
                 MarkNotified(ext, pid);
             }
             try { RegisterCapability(h, ext, pid); } catch { }
@@ -595,7 +595,7 @@ namespace GeekCleaner
             using (var c = Registry.CurrentUser.CreateSubKey(path))
             {
                 c.SetValue("ApplicationName", h.Name);
-                c.SetValue("ApplicationDescription", h.Name + "（由 GeekCleaner 登记）");
+                c.SetValue("ApplicationDescription", L.F("{0}（由 GeekCleaner 登记）", h.Name));
                 using (var fa = c.CreateSubKey(ext.StartsWith(".") ? "FileAssociations" : "URLAssociations")) fa.SetValue(ext, pid);
             }
             using (var r = Registry.CurrentUser.CreateSubKey(@"Software\RegisteredApplications")) r.SetValue(name, path);

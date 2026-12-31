@@ -7,7 +7,7 @@ using System.Text.RegularExpressions;
 
 namespace GeekCleaner
 {
-    /// <summary>隔离区里的一批内容（一次卸载或一次清理）。同一批可能分布在多个磁盘上。</summary>
+    /// <summary>恢复区里的一批内容（一次卸载或一次清理）。同一批可能分布在多个磁盘上。</summary>
     class QBatch
     {
         public string Name, Label, RegBackup;
@@ -20,13 +20,13 @@ namespace GeekCleaner
     }
 
     /// <summary>
-    /// 隔离区：要删除的文件和文件夹先“移动”到同一磁盘的 X:\GeekCleaner.Quarantine\ 下（同盘移动只是改名，瞬间完成，
+    /// 恢复区：要删除的文件和文件夹先“移动”到同一磁盘的 X:\GeekCleaner.Quarantine\ 下（同盘移动只是改名，瞬间完成，
     /// 不复制数据），保留 RetainDays 天后才真正删除；期间可以一键恢复到原位置（连同注册表备份）。
     /// </summary>
     static class Quarantine
     {
         public const string FolderName = "GeekCleaner.Quarantine";
-        public const int RetainDays = 7;
+        public static int RetainDays { get { return Prefs.KeepDays; } }
 
         public static string RootOf(string anyPath)
         {
@@ -76,10 +76,8 @@ namespace GeekCleaner
                     try { di.Attributes |= FileAttributes.Hidden; } catch { }
                     try
                     {
-                        File.WriteAllText(Path.Combine(qroot, "说明 README.txt"),
-                            "这里是 GeekCleaner 的隔离区：卸载残留和需要确认的垃圾文件先移到这里，保留 " + RetainDays + " 天后自动删除。\r\n" +
-                            "在 GeekCleaner 里点「隔离区」可以把它们恢复到原位置，或立即永久删除。\r\n" +
-                            "GeekCleaner quarantine: removed items are kept here for " + RetainDays + " days and can be restored from the app.\r\n",
+                        File.WriteAllText(Path.Combine(qroot, L.T("说明 README.txt")),
+                            L.F("这里是 GeekCleaner 的恢复区：卸载残留和需要确认的垃圾文件先移到这里，保留 {0} 天后自动删除。\r\n在 GeekCleaner 里点「恢复区」可以把它们恢复到原位置，或立即永久删除。\r\nGeekCleaner quarantine: removed items are kept here for {1} days and can be restored from the app.\r\n", RetainDays, RetainDays),
                             Encoding.UTF8);
                     }
                     catch { }
@@ -90,7 +88,7 @@ namespace GeekCleaner
                 return d;
             }
 
-            /// <summary>把文件或文件夹移入隔离区。成功返回 true，size 为它的大小。</summary>
+            /// <summary>把文件或文件夹移入恢复区。成功返回 true，size 为它的大小。</summary>
             public bool Move(string path, long size)
             {
                 string bd;
@@ -118,7 +116,7 @@ namespace GeekCleaner
             }
 
             /// <summary>
-            /// 整个文件夹移不动时逐个移：能移的立刻移入隔离区，被占用的登记到“重启时移入隔离区”，照样可以恢复。
+            /// 整个文件夹移不动时逐个移：能移的立刻移入恢复区，被占用的登记到“重启时移入恢复区”，照样可以恢复。
             /// </summary>
             public void MovePieces(string path, ref int pending, ref int stuck)
             {
@@ -278,17 +276,17 @@ namespace GeekCleaner
                     if (!File.Exists(src) && !Directory.Exists(src))
                     {
                         // 登记了“重启后移走”但还没重启：文件仍在原处
-                        if (File.Exists(dst) || Directory.Exists(dst)) failed.Add(dst + "  （正等待重启时移走，请重启后再恢复）");
+                        if (File.Exists(dst) || Directory.Exists(dst)) failed.Add(L.F("{0}  （正等待重启时移走，请重启后再恢复）", dst));
                         else done.Add(e);
                         continue;
                     }
-                    if (File.Exists(dst) || Directory.Exists(dst)) { failed.Add(dst + "  （原位置已存在同名内容，未覆盖）"); continue; }
+                    if (File.Exists(dst) || Directory.Exists(dst)) { failed.Add(L.F("{0}  （原位置已存在同名内容，未覆盖）", dst)); continue; }
                     string parent = Path.GetDirectoryName(dst);
                     if (parent != null) Directory.CreateDirectory(parent);
                     if (Directory.Exists(src)) Directory.Move(src, dst); else File.Move(src, dst);
                     done.Add(e);
                 }
-                catch (Exception ex) { failed.Add(dst + "  （" + ex.Message.Trim() + "）"); }
+                catch (Exception ex) { failed.Add(L.F("{0}  （{1}）", dst, ex.Message.Trim())); }
             }
             if (only != null)
             {
@@ -301,12 +299,12 @@ namespace GeekCleaner
             if (importReg)
             {
                 if (b.RegBackup != null && File.Exists(b.RegBackup) && Util.RunWait("reg.exe", "import \"" + b.RegBackup + "\"", true) != 0)
-                    failed.Add("注册表备份导入失败: " + b.RegBackup);
+                    failed.Add(L.F("注册表备份导入失败: {0}", b.RegBackup));
                 foreach (var a in b.Actions)
                 {
                     string err;
                     try { err = Undo(a); } catch (Exception ex) { err = ex.Message.Trim(); }
-                    if (err != null) failed.Add((a[2].Length > 0 ? a[2] : "注册表") + "  （" + err + "）");
+                    if (err != null) failed.Add(L.F("{0}  （{1}）", (a[2].Length > 0 ? a[2] : L.T("注册表")), err));
                 }
             }
             if (failed.Count == 0) Purge(b, null);
@@ -316,15 +314,15 @@ namespace GeekCleaner
         static string Undo(string[] a)
         {
             string file = a[4];
-            if (!File.Exists(file)) return "备份文件不见了";
+            if (!File.Exists(file)) return L.T("备份文件不见了");
             switch (a[1])
             {
-                case "reg": return Util.RunWait("reg.exe", "import \"" + file + "\"", true) == 0 ? null : "注册表导入失败";
-                case "task": return Util.RunWait("schtasks.exe", "/create /tn \"" + a[2] + "\" /xml \"" + file + "\" /f", true) == 0 ? null : "计划任务恢复失败";
-                case "wmi": return Util.RunWait("mofcomp.exe", "\"" + file + "\"", true) == 0 ? null : "WMI 恢复失败";
+                case "reg": return Util.RunWait("reg.exe", "import \"" + file + "\"", true) == 0 ? null : L.T("注册表导入失败");
+                case "task": return Util.RunWait("schtasks.exe", "/create /tn \"" + a[2] + "\" /xml \"" + file + "\" /f", true) == 0 ? null : L.T("计划任务恢复失败");
+                case "wmi": return Util.RunWait("mofcomp.exe", "\"" + file + "\"", true) == 0 ? null : L.T("WMI 恢复失败");
                 case "cert": Sys.SetCert(a[2], File.ReadAllBytes(file), true); return null;
                 case "mod": File.Copy(file, a[2], true); return null;
-                default: return "不认识的备份类型";
+                default: return L.T("不认识的备份类型");
             }
         }
 
@@ -335,7 +333,7 @@ namespace GeekCleaner
             var f = failed ?? new List<string>();
             foreach (string bd in b.Dirs)
             {
-                // 只删隔离区里的批次目录
+                // 只删恢复区里的批次目录
                 if (!string.Equals(Path.GetFileName(Path.GetDirectoryName(bd)), FolderName, StringComparison.OrdinalIgnoreCase)) continue;
                 freed += Util.DeleteTree(bd, f, false);
             }

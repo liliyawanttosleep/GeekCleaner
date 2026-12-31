@@ -15,14 +15,14 @@ namespace GeekCleaner
     {
         public const int Game = 7, System = 10, Other = 11, Unread = 12, Data = 13, Count = 14;
         public static readonly string[] Names = {
-            "视频", "图片", "音频", "文档", "压缩包", "安装包", "程序", "游戏", "代码", "虚拟磁盘",
-            "Windows", "其他", "系统保留", "程序数据"
+            L.T("视频"), L.T("图片"), L.T("音频"), L.T("文档"), L.T("压缩包"), L.T("安装包"), L.T("程序"), L.T("游戏"), L.T("代码"), L.T("虚拟磁盘"),
+            "Windows", L.T("其他"), L.T("系统保留"), L.T("程序数据")
         };
         public static readonly Color[] Colors = {
             Color.FromArgb(139, 124, 255), Color.FromArgb(56, 189, 248), Color.FromArgb(244, 114, 182), Color.FromArgb(61, 245, 196),
             Color.FromArgb(255, 190, 110), Color.FromArgb(255, 138, 101), Color.FromArgb(96, 165, 250), Color.FromArgb(250, 204, 21),
             Color.FromArgb(52, 211, 153), Color.FromArgb(255, 107, 129), Color.FromArgb(120, 130, 160), Color.FromArgb(128, 138, 168),
-            Color.FromArgb(58, 63, 82), Color.FromArgb(148, 163, 184)
+            Color.FromArgb(118, 124, 148), Color.FromArgb(148, 163, 184)
         };
         static readonly Dictionary<string, int> map = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
 
@@ -104,10 +104,10 @@ namespace GeekCleaner
                 foreach (var it in c.Items) junkPaths.Add(it.FsPath);
                 var on = c.Items.Where(i => OnDrives(i.RecycleDrive ?? i.FsPath, parts)).ToList();
                 if (on.Count == 0) continue;
-                list.Add(new Suggestion { Title = c.Name, Detail = c.Hint, Size = on.Sum(i => i.Size), Level = c.Level, Kind = 0, Ref = c, ActionText = "查看" });
+                list.Add(new Suggestion { Title = c.Name, Detail = c.Hint, Size = on.Sum(i => i.Size), Level = c.Level, Kind = 0, Ref = c, ActionText = L.T("查看") });
             }
             foreach (var a in Unused(apps).Where(a => OnDrives(a.InstallLocation, parts)).Take(15))
-                list.Add(new Suggestion { Title = "卸载「" + a.Name + "」", Detail = a.ImportanceWhy, Size = a.Size, Level = 1, Kind = 1, Ref = a, ActionText = "查看" });
+                list.Add(new Suggestion { Title = L.F("卸载「{0}」", a.Name), Detail = a.ImportanceWhy, Size = a.Size, Level = 1, Kind = 1, Ref = a, ActionText = L.T("查看") });
 
             int nArc = 0;
             foreach (var f in st.Files.Where(f => f.Size >= 100L << 20).OrderByDescending(x => x.Size))
@@ -116,14 +116,14 @@ namespace GeekCleaner
                 double days = (DateTime.Now - f.Modified).TotalDays;
                 bool inst = f.Cat == 5 && days >= 90, arc = f.Cat == 4 && days >= 365 && f.Size >= (500L << 20);
                 if (!inst && !arc || ++nArc > 20) continue;
-                list.Add(new Suggestion { Title = System.IO.Path.GetFileName(f.Path), Detail = (inst ? "安装包，" : "压缩包，") + JunkItem.Ago((int)days) + "没有改动", Size = f.Size, Level = inst ? 1 : 2, Kind = 2, Ref = f.Path, ActionText = "定位" });
+                list.Add(new Suggestion { Title = System.IO.Path.GetFileName(f.Path), Detail = L.F("{0}没有改动", (inst ? L.T("安装包，") : L.T("压缩包，")) + JunkItem.Ago((int)days)), Size = f.Size, Level = inst ? 1 : 2, Kind = 2, Ref = f.Path, ActionText = L.T("定位") });
             }
             foreach (var p in parts)
                 try
                 {
                     var hib = new System.IO.FileInfo(System.IO.Path.Combine(p.Root, "hiberfil.sys"));
                     if (hib.Exists && hib.Length >= (2L << 30))
-                        list.Add(new Suggestion { Title = "休眠文件", Detail = "从不用“休眠”时可以关闭：管理员命令行运行 powercfg -h off（快速启动也会关闭）", Size = hib.Length, Level = 2, Kind = 3 });
+                        list.Add(new Suggestion { Title = L.T("休眠文件"), Detail = L.T("从不用“休眠”时可以关闭：管理员命令行运行 powercfg -h off（快速启动也会关闭）"), Size = hib.Length, Level = 2, Kind = 3 });
                 }
                 catch { }
             return list.OrderBy(x => x.Level).ThenByDescending(x => x.Size).ToList();
@@ -145,8 +145,8 @@ namespace GeekCleaner
         readonly List<KeyValuePair<Rectangle, int>> zones = new List<KeyValuePair<Rectangle, int>>();   // 可点击的行：0–99 类型，100+ 新旧
         int hot = -1, picked = -1, cur = -1;     // cur：键盘所在的行
         public event Action<int> Picked;
-        static readonly string[] AgeNames = { "30 天内", "1 – 6 个月", "6 – 12 个月", "1 – 3 年", "3 年以上" };
-        static readonly Color[] AgeColors = { Theme.Accent, Theme.Accent2, Theme.Violet, Theme.Warn, Theme.Danger };
+        static readonly string[] AgeNames = { L.T("30 天内"), L.T("1 – 6 个月"), L.T("6 – 12 个月"), L.T("1 – 3 年"), L.T("3 年以上") };
+        static Color[] AgeColors { get { return new[] { Theme.Accent, Theme.Accent2, Theme.Violet, Theme.Warn, Theme.Danger }; } }
 
         public DiskStats Stats
         {
@@ -175,7 +175,7 @@ namespace GeekCleaner
         }
 
         // ---- 键盘：上下键移动，回车或空格筛选 ----
-        public AnalysisView() { Focusable(); AccessibleName = "按类型和时间筛选文件"; }
+        public AnalysisView() { Focusable(); AccessibleName = L.T("按类型和时间筛选文件"); }
         protected override bool IsInputKey(Keys k) { return k == Keys.Up || k == Keys.Down || base.IsInputKey(k); }
         protected override void OnGotFocus(EventArgs e) { if (cur < 0 && zones.Count > 0) cur = zones[0].Value; base.OnGotFocus(e); }
         protected override void OnKeyDown(KeyEventArgs e)
@@ -219,8 +219,8 @@ namespace GeekCleaner
                 return;
             }
 
-            int top = S(8);
-            int d = S(184);
+            int top = S(8), side = S(184);
+            int d = S(L.En ? 170 : 184);
             Rectangle pr = new Rectangle(S(4), top, d, d);
             var order = Enumerable.Range(0, st.CatSize.Length).Where(i => st.CatSize[i] > 0).OrderByDescending(i => i == FileCats.Unread ? -1 : st.CatSize[i]).ToList();
             long total = Math.Max(1, order.Sum(i => st.CatSize[i]));
@@ -242,10 +242,10 @@ namespace GeekCleaner
                 }
             int hole = (int)(d * 0.60f);
             using (var b = new SolidBrush(Theme.Bg)) g.FillEllipse(b, pr.X + (d - hole) / 2, pr.Y + (d - hole) / 2, hole, hole);
-            using (var bf = new Font("Segoe UI", 13f, FontStyle.Bold))
+            using (var bf = new Font("Segoe UI", 13f * Prefs.Zoom, FontStyle.Bold))
                 TextRenderer.DrawText(g, Util.FormatSize(st.Used), bf, new Rectangle(pr.X, pr.Y + d / 2 - S(24), d, S(28)), Theme.Text,
                     TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
-            TextRenderer.DrawText(g, (st.Parts.Count > 1 ? st.Parts.Count + " 个磁盘" : st.Root.TrimEnd('\\')) + " 已用", Theme.Small, new Rectangle(pr.X, pr.Y + d / 2 + S(4), d, S(18)), Theme.Sub,
+            TextRenderer.DrawText(g, L.F("{0} 已用", (st.Parts.Count > 1 ? L.F("{0} 个磁盘", st.Parts.Count) : st.Root.TrimEnd('\\'))), Theme.Small, new Rectangle(pr.X, pr.Y + d / 2 + S(4), d, S(18)), Theme.Sub,
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
 
             // ---- 图例 ----
@@ -259,11 +259,11 @@ namespace GeekCleaner
                 LegendRow(g, lx, ly + shown * rowH, lw, rowH, FileCats.Colors[i], FileCats.Names[i], st.CatSize[i], total);
                 shown++;
             }
-            if (rest > 0) LegendRow(g, lx, ly + shown * rowH, lw, rowH, Theme.Border, "更多类型", rest, total);
+            if (rest > 0) LegendRow(g, lx, ly + shown * rowH, lw, rowH, Theme.Border, L.T("更多类型"), rest, total);
 
             // ---- 文件新旧分布 ----
-            int ay = top + d + S(18);
-            TextRenderer.DrawText(g, "多久没改动", Theme.UiBold, new Rectangle(S(2), ay, w, S(18)), Theme.Sub, fl);
+            int ay = top + side + S(18);
+            TextRenderer.DrawText(g, L.T("多久没改动"), Theme.UiBold, new Rectangle(S(2), ay, w, S(18)), Theme.Sub, fl);
             ay += S(24);
             long amax = Math.Max(1, st.AgeSize.Max());
             int lab = S(86), val = S(124), ah = S(26);
@@ -273,7 +273,7 @@ namespace GeekCleaner
                 Zone(g, new Rectangle(-S(2), y - S(2), w + S(4), ah), 100 + i);
                 TextRenderer.DrawText(g, AgeNames[i], Theme.Ui, new Rectangle(S(2), y, lab, ah - S(4)), Theme.Text, fl);
                 RectangleF bar = new RectangleF(lab + S(6), y + S(6), w - lab - val - S(14), S(8));
-                Theme.FillRound(g, Theme.Panel, bar, bar.Height / 2);
+                Theme.FillRound(g, Theme.PanelHi, bar, bar.Height / 2);
                 float frac = (float)st.AgeSize[i] / amax;
                 if (frac > 0) Theme.FillRound(g, AgeColors[i], new RectangleF(bar.X, bar.Y, Math.Max(bar.Height, bar.Width * frac), bar.Height), bar.Height / 2);
                 string t = Util.FormatSize(st.AgeSize[i]) + "  ·  " + (100.0 * st.AgeSize[i] / Math.Max(1, st.Bytes)).ToString("0") + "%";
@@ -284,7 +284,7 @@ namespace GeekCleaner
         static void LegendRow(Graphics g, int x, int y, int w, int h, Color c, string name, long size, long total)
         {
             const TextFormatFlags fl = TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.VerticalCenter;
-            int dot = S(9), vw = S(118);
+            int dot = S(9), vw = S(102);
             Theme.FillRound(g, c, new RectangleF(x, y + (h - dot) / 2f, dot, dot), S(3));
             TextRenderer.DrawText(g, name, Theme.Small, new Rectangle(x + dot + S(8), y, w - vw - dot - S(10), h), Theme.Text, fl);
             double pct = 100.0 * size / total;
