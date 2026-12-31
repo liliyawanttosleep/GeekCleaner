@@ -11,6 +11,7 @@ namespace GeekCleaner
     {
         readonly DarkList lv = new DarkList();
         readonly Label sum = new Label();
+        Btn del;
         readonly List<LeftoverItem> items;
         public List<LeftoverItem> Selected = new List<LeftoverItem>();
 
@@ -31,7 +32,7 @@ namespace GeekCleaner
         public LeftoverForm(string appName, List<LeftoverItem> found, List<string> blocked)
         {
             items = found.OrderBy(i => i.Warn.Length > 0 ? 0 : 1).ThenBy(i => i.Group).ThenBy(i => Order(i.Kind)).ToList();
-            Text = "残留清理 - " + appName;
+            Text = "清除残留";
             Font = Theme.Ui;
             BackColor = Theme.Bg;
             ForeColor = Theme.Text;
@@ -44,62 +45,36 @@ namespace GeekCleaner
             HandleCreated += delegate { Theme.DarkTitle(this); };
 
             var head = new Panel { Dock = DockStyle.Top, Height = Theme.S(92), BackColor = Theme.Bg };
-            var title = new Label
-            {
-                Text = "发现 " + items.Count + " 个与 “" + appName + "” 关联的残留项",
-                Font = new Font("Microsoft YaHei UI", 13f, FontStyle.Bold),
-                ForeColor = Theme.Text, AutoSize = true, Location = new Point(Theme.S(24), Theme.S(18))
-            };
+            int warnCount = items.Count(i => i.Warn.Length > 0);
+            head.Controls.Add(new Label { Text = "「" + appName + "」留下了 " + items.Count + " 项", Font = Theme.Title, AutoSize = false, AutoEllipsis = true, UseMnemonic = false,
+                Bounds = new Rectangle(Theme.S(24), Theme.S(16), Theme.S(980), Theme.S(36)), Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right });
             var sub = new Label
             {
-                Text = "请检查并取消勾选想保留的项目。全部先备份再清除，" + Quarantine.RetainDays + " 天内可在「隔离区」一键恢复。",
-                ForeColor = Theme.Sub, AutoSize = true, Location = new Point(Theme.S(26), Theme.S(54))
+                Text = "清除后 " + Quarantine.RetainDays + " 天内可以全部恢复。" + (warnCount > 0 ? "有 " + warnCount + " 项拿不准，没有勾选，请看说明。" : "") +
+                       (blocked != null && blocked.Count > 0 ? "已避开 " + blocked.Count + " 个受保护的位置。" : ""),
+                ForeColor = Theme.Sub, AutoSize = true, Location = new Point(Theme.S(26), Theme.S(56))
             };
-            head.Controls.Add(title);
             head.Controls.Add(sub);
-            int warnCount = items.Count(i => i.Warn.Length > 0);
-            if ((blocked != null && blocked.Count > 0) || warnCount > 0)
-            {
-                head.Height = Theme.S(118);
-                string t = "";
-                if (warnCount > 0) t += "⚠ " + warnCount + " 项需要你确认（说明以「请确认」开头，默认未勾选）。";
-                if (blocked != null && blocked.Count > 0)
-                    t += (t.Length > 0 ? "   " : "") + "已自动排除 " + blocked.Count + " 个受保护位置（平台目录、装着其他程序的目录等）：" +
-                         string.Join("；", blocked.Take(3)) + (blocked.Count > 3 ? " …" : "");
-                var warn = new Label { Text = t, ForeColor = Theme.Warn, AutoSize = false, AutoEllipsis = true,
-                    Location = new Point(Theme.S(26), Theme.S(80)), Size = new Size(Theme.S(990), Theme.S(24)),
-                    Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right };
-                head.Controls.Add(warn);
-                if (blocked != null && blocked.Count > 0)
-                {
-                    var tt = new ToolTip();
-                    tt.SetToolTip(warn, string.Join("\r\n", blocked));
-                }
-            }
+            if (blocked != null && blocked.Count > 0) new ToolTip().SetToolTip(sub, string.Join("\r\n", blocked));
 
             lv.Dock = DockStyle.Fill;
+            lv.RowHeight(Theme.S(46));
             lv.Columns.Add("项目", Theme.S(520));
-            lv.Columns.Add("类型", Theme.S(96));
+            lv.Columns.Add("类型", Theme.S(100));
             lv.Columns.Add("大小", Theme.S(90), HorizontalAlignment.Right);
-            lv.Columns.Add("说明", Theme.S(300));
             lv.FillColumn = 0;
-            lv.CheckGetter = li => ((LeftoverItem)li.Tag).Checked;
-            lv.CheckToggle = li => { var it = (LeftoverItem)li.Tag; it.Checked = !it.Checked; UpdateSum(); };
-            lv.PillColor = (li, col) =>
-            {
-                if (col == 3 && ((LeftoverItem)li.Tag).Warn.Length > 0) return Theme.Warn;
-                if (col != 1) return Color.Empty;
-                LeftKind k = ((LeftoverItem)li.Tag).Kind;
-                return (k == LeftKind.RegKey || k == LeftKind.RegValue) ? Theme.Violet
-                     : (k == LeftKind.Dir || k == LeftKind.File) ? Theme.Accent2 : Theme.Warn;
-            };
+            lv.HeaderGetter = li => li.Tag as string;
+            lv.CheckGetter = li => { var it = li.Tag as LeftoverItem; return it != null && it.Checked; };
+            lv.CheckToggle = li => { var it = li.Tag as LeftoverItem; if (it != null) { it.Checked = !it.Checked; UpdateSum(); } };
+            lv.SubGetter = li => { var it = li.Tag as LeftoverItem; return it == null ? null : it.Warn.Length > 0 ? it.Warn : it.Detail; };
+            lv.SubColor = li => { var it = li.Tag as LeftoverItem; return it != null && it.Warn.Length > 0 ? Theme.Warn : Theme.Sub; };
             lv.BeginUpdate();
+            int last = -2;
             foreach (var it in items)
             {
-                var li = new ListViewItem(new[] { it.Display, it.TypeText, it.Size >= 0 ? Util.FormatSize(it.Size) : "",
-                    it.Warn.Length > 0 ? "请确认：" + it.Warn : it.Detail });
-                li.Tag = it;
-                lv.Items.Add(li);
+                int grp = it.Warn.Length > 0 ? -1 : it.Group;
+                if (grp != last) { last = grp; lv.Items.Add(new ListViewItem(new[] { "", "", "" }) { Tag = grp < 0 ? "拿不准的" : LeftoverItem.GroupNames[grp] }); }
+                lv.Items.Add(new ListViewItem(new[] { it.Display, it.TypeText, it.Size >= 0 ? Util.FormatSize(it.Size) : "" }) { Tag = it });
             }
             lv.EndUpdate();
             var wrap = new Panel { Dock = DockStyle.Fill, Padding = new Padding(Theme.S(24), 0, Theme.S(16), 0), BackColor = Theme.Bg };
@@ -108,7 +83,7 @@ namespace GeekCleaner
             var foot = new Panel { Dock = DockStyle.Bottom, Height = Theme.S(64), BackColor = Theme.Bg };
             var bAll = new Btn("全选", null, 0);
             var bNone = new Btn("全不选", null, 0);
-            var bDel = new Btn("清除选中项", "", 1);
+            var bDel = new Btn("清除", null, 1);
             var bCancel = new Btn("取消", null, 0);
             int y = Theme.S(15);
             bAll.Location = new Point(Theme.S(24), y);
@@ -125,24 +100,17 @@ namespace GeekCleaner
             bAll.Click += delegate { SetAll(true); };
             bNone.Click += delegate { SetAll(false); };
             bCancel.Click += delegate { DialogResult = DialogResult.Cancel; };
+            KeyPreview = true;
+            KeyDown += delegate(object o, KeyEventArgs e) { if (e.KeyCode == Keys.Escape) DialogResult = DialogResult.Cancel; };
+            del = bDel;
             bDel.Click += delegate
             {
                 Selected = items.Where(i => i.Checked).ToList();
-                if (Selected.Count == 0) { MessageBox.Show(this, "没有勾选任何项目。", Text); return; }
-                var fs = Selected.Where(i => i.Kind == LeftKind.Dir || i.Kind == LeftKind.File).ToList();
-                long bytes = fs.Sum(i => Math.Max(0, i.Size));
-                string m = "确定清除选中的 " + Selected.Count + " 个项目吗？";
-                if (fs.Count > 0)
-                {
-                    m += "\r\n\r\n其中文件 / 文件夹 " + fs.Count + " 个，共 " + Util.FormatSize(bytes) + "：";
-                    foreach (var f in fs.OrderByDescending(i => i.Size).Take(6))
-                        m += "\r\n  • " + f.FsPath + "  (" + Util.FormatSize(Math.Max(0, f.Size)) + ")";
-                    if (fs.Count > 6) m += "\r\n  …";
-                    m += "\r\n\r\n它们会先移入隔离区，" + Quarantine.RetainDays + " 天内可在「隔离区」里恢复，之后自动永久删除。";
-                }
-                if (bytes >= 50L << 30) m += "\r\n\r\n⚠ 要删除的文件超过 50 GB，请再次确认里面没有游戏库或你的其他数据！";
-                if (MessageBox.Show(this, m, "确认清除",
-                        MessageBoxButtons.YesNo, bytes >= 50L << 30 ? MessageBoxIcon.Exclamation : MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+                if (Selected.Count == 0) return;
+                // 列表本身就是确认；只有量特别大时再问一次
+                long bytes = Selected.Where(i => i.Kind == LeftKind.Dir || i.Kind == LeftKind.File).Sum(i => Math.Max(0, i.Size));
+                if (bytes >= 50L << 30 && !Dlg.Ask(this, "要清除的文件有 " + Util.FormatSize(bytes) + "，确定吗？",
+                        string.Join("\n", Selected.Where(i => i.Size > 0).OrderByDescending(i => i.Size).Take(6).Select(i => "· " + i.FsPath + "　" + Util.FormatSize(i.Size)).ToArray()) + "\n\n请确认里面没有游戏库或你自己的数据。", "清除", true)) return;
                 DialogResult = DialogResult.OK;
             };
 
@@ -163,55 +131,109 @@ namespace GeekCleaner
         void UpdateSum()
         {
             long b = items.Where(i => i.Checked && (i.Kind == LeftKind.Dir || i.Kind == LeftKind.File)).Sum(i => Math.Max(0, i.Size));
-            sum.Text = "已选 " + items.Count(i => i.Checked) + " / " + items.Count + " 项" + (b > 0 ? "，文件约 " + Util.FormatSize(b) : "");
+int n = items.Count(i => i.Checked);
+            sum.Text = "已选 " + n + " / " + items.Count + (b > 0 ? "，文件 " + Util.FormatSize(b) : "");
+            if (del != null) del.Enabled = n > 0;
         }
     }
 
-    /// <summary>清除并重新扫描之后的结论：已清干净，或还剩几项以及原因。</summary>
-    class ResultForm : Form
+    /// <summary>一次清除的结果，供结果页显示。</summary>
+    class ClearResult
     {
-        public bool OpenQuarantine;
+        public string Name = "";
+        public int DoneCount, Kept;
+        public bool Canceled, Unchecked, Erased;
+        public List<LeftoverItem> Done = new List<LeftoverItem>(), Ask = new List<LeftoverItem>();     // Ask：需要用户决定的
+        public List<string[]> Left = new List<string[]>();          // { 没清掉的, 原因 }
+        public List<string> Batches = new List<string>();           // 隔离批次，用于恢复和抹除
+        public List<LeftoverScanner> Jobs = new List<LeftoverScanner>();
+    }
 
-        public ResultForm(string name, DeleteResult r, List<string[]> left, int kept)
+    /// <summary>结果页内容：四类数量、没清掉的、要用户决定的、清除了什么。</summary>
+    class ResultView : Canvas
+    {
+        public ClearResult Data;
+        public Action<LeftoverItem> Keep, Remove;
+        public Action Erase;
+        bool all;
+        ClearResult shown;
+
+        static string Short(LeftoverItem it)
         {
-            Text = "清除结果";
-            Font = Theme.Ui;
-            BackColor = Theme.Bg;
-            ForeColor = Theme.Text;
-            if (Theme.AppIcon != null) Icon = Theme.AppIcon;
-            StartPosition = FormStartPosition.CenterParent;
-            FormBorderStyle = FormBorderStyle.FixedDialog;
-            MaximizeBox = MinimizeBox = ShowInTaskbar = false;
-            HandleCreated += delegate { Theme.DarkTitle(this); };
-            bool clean = left.Count == 0;
-            int w = Theme.S(680), y = Theme.S(28), x = Theme.S(28);
-            Controls.Add(new Label { Text = r.Canceled ? "已中止" : clean ? (kept > 0 ? "所选已清除，保留 " + kept + " 项" : "已清干净") : "还剩 " + left.Count + " 项", Font = Theme.Big, ForeColor = clean && !r.Canceled ? Theme.Accent : Theme.Warn, AutoSize = true, Location = new Point(x, y) });
-            y += Theme.S(56);
-            string sub = name + "：清除了 " + r.Done + " 项" + (r.Quarantined > 0 ? "，" + Util.FormatSize(r.Quarantined) + " 移入隔离区" : "") + "，已重新扫描确认。" +
-                         (kept > 0 ? "保留的是你没有勾选的项目。" : "");
-            if (r.Canceled) sub = name + "：清除了 " + r.Done + " 项后中止，其余没有改动。";
-            Controls.Add(new Label { Text = sub, ForeColor = Theme.Sub, AutoSize = false, AutoEllipsis = true, Bounds = new Rectangle(x, y, w - 2 * x, Theme.S(24)) });
-            y += Theme.S(36);
-            if (!clean)
+            string s = it.Kind == LeftKind.RegValue ? (it.ValueName == "" ? "(默认)" : it.ValueName) : it.Kind == LeftKind.RegKey ? it.KeyPath : it.FsPath ?? it.ValueName ?? "";
+            int i = it.Kind == LeftKind.RegValue ? -1 : s.TrimEnd('\\').LastIndexOf('\\');
+            return i >= 0 ? s.Substring(i + 1) : s;
+        }
+
+        protected override int Arrange(Graphics g)
+        {
+            if (Data == null) return 0;
+            if (shown != Data) { shown = Data; all = false; }
+            if (g != null) g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            int x = S(28), w = Theme.ClientWidth(this) - S(56), y = S(4);
+
+            if (Data.Done.Count > 0)
             {
-                var lv = new DarkList { Bounds = new Rectangle(x, y, w - 2 * x, Theme.S(230)), FillColumn = 0 };
-                lv.Columns.Add("还剩下的", Theme.S(320));
-                lv.Columns.Add("原因", Theme.S(270));
-                foreach (var l in left) lv.Items.Add(new ListViewItem(l));
-                Controls.Add(lv);
-                Shown += delegate { lv.Fit(); };
-                y += Theme.S(246);
+                int gw = (w - 3 * S(12)) / 4;
+                for (int i = 0; i < 4; i++)
+                {
+                    int gx = x + i * (gw + S(12)), n = Data.Done.Count(d => d.Group == i);
+                    if (g != null) Theme.FillRound(g, Theme.Panel, new RectangleF(gx, y, gw, S(58)), S(10));
+                    Txt(g, n.ToString(), Theme.Title, n > 0 ? Theme.Text : Theme.Sub, gx + S(16), y + S(12), S(60), S(34));
+                    TxtR(g, LeftoverItem.GroupNames[i], Theme.Ui, Theme.Sub, gx + gw - S(16), y, gw - S(80), S(58));
+                }
+                y += S(58) + S(22);
             }
-            var ok = new Btn("完成", null, 1);
-            var q = new Btn("打开隔离区", null, 0);
-            ok.Location = new Point(w - x - ok.Width, y + Theme.S(8));
-            q.Location = new Point(ok.Left - q.Width - Theme.S(8), ok.Top);
-            ok.Click += delegate { Close(); };
-            q.Click += delegate { OpenQuarantine = true; Close(); };
-            q.Visible = r.Done > 0;
-            Controls.Add(ok);
-            Controls.Add(q);
-            ClientSize = new Size(w, y + Theme.S(60));
+            if (Data.Left.Count > 0)
+            {
+                Txt(g, "没有清掉的", Theme.UiBold, Theme.Warn, x, y, w, S(24));
+                y += S(28);
+                foreach (var l in Data.Left.Take(30)) y = Row(g, x, y, w, l[0], l[1], Theme.Warn);
+                y += S(20);
+            }
+            if (Data.Ask.Count > 0)
+            {
+                Txt(g, "要你决定的", Theme.UiBold, Theme.Text, x, y, w, S(24));
+                y += S(28);
+                foreach (var a in Data.Ask.Take(30))
+                {
+                    var it = a;
+                    Line(g, x, y, w);
+                    int right = x + w;
+                    right -= Button(g, it.Kind == LeftKind.Proxy ? "改回直连" : "清除", 0, right, y + S(26), delegate { Remove(it); }) + S(8);
+                    right -= Button(g, "保留", 0, right, y + S(26), delegate { Keep(it); }) + S(12);
+                    Txt(g, Short(it), Theme.Ui, Theme.Text, x, y + S(7), right - x, S(20));
+                    Txt(g, it.Warn + "  ·  " + it.TypeText + (it.Size > 0 ? "，" + Util.FormatSize(it.Size) : ""), Theme.Small, Theme.Warn, x, y + S(27), right - x, S(18));
+                    y += S(52);
+                }
+                y += S(20);
+            }
+            if (Data.Done.Count > 0)
+            {
+                Txt(g, "清除了什么", Theme.UiBold, Theme.Text, x, y, w, S(24));
+                if (Data.Done.Count > 6) Button(g, all ? "收起" : "全部显示", 0, x + w, y + S(12), delegate { all = !all; Rebuild(); });
+                y += S(30);
+                foreach (var d in Data.Done.OrderBy(d => d.Group).Take(all ? 400 : 6)) y = Row(g, x, y, w, Short(d), d.TypeText + "  ·  " + d.Display + (d.Detail.Length > 0 ? "  ·  " + d.Detail : ""), Theme.Sub);
+                if (all && Data.Done.Count > 400) { Txt(g, "还有 " + (Data.Done.Count - 400) + " 项没有显示", Theme.Small, Theme.Sub, x, y, w, S(26)); y += S(26); }
+                y += S(16);
+            }
+            if (Data.Batches.Count > 0)
+            {
+                Line(g, x, y, w);
+                y += S(8);
+                int bw = Data.Erased ? 0 : Button(g, "现在永久抹除", 0, x + w, y + S(18), Erase);
+                Txt(g, Data.Erased ? "已永久抹除，没有留下备份。" : Quarantine.RetainDays + " 天内可以全部恢复，之后自动删除。", Theme.Ui, Theme.Sub, x, y, w - bw - S(12), S(36));
+                y += S(44);
+            }
+            return y + S(12);
+        }
+
+        static int Row(Graphics g, int x, int y, int w, string a, string b, Color tone)
+        {
+            Line(g, x, y, w);
+            Txt(g, a, Theme.Ui, Theme.Text, x, y + S(6), w, S(20));
+            Txt(g, b, Theme.Small, tone, x, y + S(25), w, S(18));
+            return y + S(48);
         }
     }
 }

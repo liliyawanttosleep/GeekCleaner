@@ -15,60 +15,40 @@ namespace GeekCleaner
         public string RecycleDrive; // 非 null 表示这是某个盘的回收站
         public string CatName = "";
         public DateTime Used = DateTime.MinValue; // 最后修改/访问时间中较新的一个；MinValue 表示未知
-        public int Risk, Score, Level;            // Level: 0 优先清理, 1 建议清理, 2 可以清理, 3 自行判断
-        public string Why = "";                   // 甄别依据：为什么判定它是垃圾
+        public int Risk;                          // 0–1 放心清理, 2 先看一眼, 3 由你判断
+        public string Why = "";                   // 甄别依据：为什么列出它
         public bool NoQuarantine;                 // 清理时直接删除，不进隔离区
 
-        public static readonly string[] LevelNames = { "优先清理", "建议清理", "可以清理", "自行判断" };
-        static readonly string[] RiskNames = { "可安全删除", "基本安全", "删除前请确认", "重要性需你判断" };
-
+        /// <summary>全软件统一的三档。只有第一档会默认勾选。</summary>
+        public static readonly string[] LevelNames = { "放心清理", "先看一眼", "由你判断" };
+        public int Level { get { return Risk <= 1 ? 0 : Math.Min(3, Risk) - 1; } }
         public int IdleDays { get { return Used == DateTime.MinValue ? -1 : Math.Max(0, (int)(DateTime.Now - Used).TotalDays); } }
 
-        public string IdleText
+        /// <summary>root 为 null 表示任意磁盘。</summary>
+        public bool OnDrive(string root) { return root == null || (RecycleDrive ?? FsPath).StartsWith(root, StringComparison.OrdinalIgnoreCase); }
+
+        public static string Ago(int d)
         {
-            get
-            {
-                int d = IdleDays;
-                if (d < 0) return "";
-                if (d == 0) return "今天";
-                if (d < 60) return d + " 天";
-                if (d < 730) return (d / 30) + " 个月";
-                return (d / 365) + " 年";
-            }
+            return d < 60 ? d + " 天" : d < 365 ? (d >= 170 && d < 200 ? "半年" : d / 30 + " 个月") : d / 365 + " 年";
         }
 
-        /// <summary>综合评分 = 重要程度(安全性) 50 + 闲置时间 30 + 占用大小 20。</summary>
-        public void Rate()
-        {
-            int[] safety = { 50, 38, 22, 5 };
-            int d = IdleDays;
-            int idle = d < 0 ? 15 : d < 1 ? 0 : d < 7 ? 6 : d < 30 ? 12 : d < 90 ? 18 : d < 365 ? 24 : 30;
-            int size = Size >= 1L << 30 ? 20 : Size >= 100L << 20 ? 16 : Size >= 10L << 20 ? 12 : Size >= 1L << 20 ? 8 : Size >= 100L << 10 ? 4 : 1;
-            Score = safety[Risk] + idle + size;
-            Level = Score >= 78 ? 0 : Score >= 60 ? 1 : Score >= 40 ? 2 : 3;
-            // 重要程度封顶：无法判断是否重要的文件（如大文件）永远只给“自行判断”，
-            // 需要确认的文件（备份、旧安装包等）最高只到“可以清理”，不会被一键勾选误伤。
-            if (Risk >= 3) Level = 3;
-            else if (Risk == 2 && Level < 2) Level = 2;
-        }
-
-        public string Reason
-        {
-            get
-            {
-                string r = RiskNames[Risk];
-                int d = IdleDays;
-                if (d >= 0) r += d == 0 ? " · 今天还在使用" : " · 已闲置 " + IdleText;
-                return r + " · " + Util.FormatSize(Size) + " · 评分 " + Score;
-            }
-        }
+        public string IdleText { get { int d = IdleDays; return d < 0 ? "" : d == 0 ? "今天用过" : Ago(d) + "没用"; } }
     }
 
     class JunkCategory
     {
+        /// <summary>只含指定磁盘内容的副本（项目对象共用，勾选状态互通）；null 表示全部。</summary>
+        public JunkCategory On(HashSet<string> roots)
+        {
+            var c = (JunkCategory)MemberwiseClone();
+            c.Items = roots == null ? Items.ToList() : Items.Where(i => roots.Any(i.OnDrive)).ToList();
+            return c;
+        }
+
         public string Name, Hint;
-        public bool DefaultChecked, StopWU, Virtual, NoQuarantine;
+        public bool StopWU, NoQuarantine;
         public int Risk;
+        public int Level { get { return Risk <= 1 ? 0 : Math.Min(3, Risk) - 1; } }
         public List<JunkItem> Items = new List<JunkItem>();
         public long Total { get { long t = 0; foreach (var i in Items) t += i.Size; return t; } }
     }
@@ -78,6 +58,7 @@ namespace GeekCleaner
         public long Freed, Quarantined;
         public int Deleted;
         public List<string> Failed = new List<string>();
+        public HashSet<string> Gone = new HashSet<string>(StringComparer.OrdinalIgnoreCase);   // 已经不在原处的路径
     }
 
     class JunkScanner
@@ -90,7 +71,9 @@ namespace GeekCleaner
         int counter;
         readonly HashSet<string> skipDirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         readonly List<JunkCategory> cats = new List<JunkCategory>();
-        JunkCategory cTmp, cDump, cLog, cBak, cPartial, cBig;
+        readonly HashSet<string> taken = new HashSet<string>(StringComparer.OrdinalIgnoreCase);      // 已列在专门分类里的文件，遍历时不再重复列出
+        readonly HashSet<string> progSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase), userSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase), gameSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        JunkCategory cTmp, cDump, cLog, cBak, cPartial, cBig, cMine, cKeep;
 
         static readonly HashSet<string> RootSkip = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
             "Windows", "Program Files", "Program Files (x86)", "$Recycle.Bin", "System Volume Information",
@@ -99,16 +82,19 @@ namespace GeekCleaner
         };
         static readonly HashSet<string> AnySkip = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
             ".git", "WindowsApps", "WinSxS", "Package Cache", Quarantine.FolderName, "node_modules", ".venv", "venv",
-            "site-packages", "$RECYCLE.BIN", "System Volume Information"
+            "site-packages", "$RECYCLE.BIN", "System Volume Information",
+            ".claude", ".codex", ".gemini"      // AI 助手的对话记录
         };
 
         // 甄别上下文：0 普通位置, 1 程序/游戏目录, 2 个人文件夹（文档、桌面、图片…）, 3 代码仓库
         readonly List<string> progDirs = new List<string>(), userDirs = new List<string>();
-        static readonly string[] CtxNames = { "", "位于程序 / 游戏目录内", "位于个人文件夹内", "位于代码项目内" };
+        static readonly string[] CtxNames = { "", "在程序文件夹里", "在个人文件夹里", "在代码项目里" };
 
-        JunkCategory Cat(string name, string hint, bool def, int risk)
+        JunkCategory Cat(string name, string hint, int risk)
         {
-            var c = new JunkCategory { Name = name, Hint = hint, DefaultChecked = def, Risk = risk };
+            var c = cats.FirstOrDefault(x => x.Name == name);
+            if (c != null) return c;
+            c = new JunkCategory { Name = name, Hint = hint, Risk = risk };
             cats.Add(c);
             return c;
         }
@@ -126,40 +112,31 @@ namespace GeekCleaner
 
         void AddItem(JunkCategory c, string path, long size, DateTime used, int risk, string why)
         {
-            var it = new JunkItem { FsPath = path, Size = size, Checked = c.DefaultChecked && risk <= c.Risk, Used = used, Risk = Math.Min(3, risk),
+            var it = new JunkItem { FsPath = path, Size = size, Checked = risk <= 1, Used = used, Risk = Math.Min(3, risk),
                                     CatName = c.Name, Why = why ?? "", NoQuarantine = c.NoQuarantine };
             lock (c) c.Items.Add(it);
-        }
-
-        static DateTime Later(FileSystemInfo f)
-        {
-            try
-            {
-                DateTime a = f.LastWriteTime, b = f.LastAccessTime;
-                return a > b ? a : b;
-            }
-            catch { return DateTime.MinValue; }
         }
 
         /// <summary>把目录下的每个直接子项作为垃圾项（目录本身保留）。</summary>
         void AddContents(JunkCategory c, string dir, int minAgeHours, string pattern)
         {
-            if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir)) return;
-            skipDirs.Add(dir.TrimEnd('\\'));
-            try
+            var l = new List<FastDir.Ent>();
+            if (string.IsNullOrEmpty(dir) || !FastDir.List(dir, l)) return;
+            dir = dir.TrimEnd('\\');
+            lock (skipDirs) if (pattern == null) skipDirs.Add(dir);
+            string pre = pattern == null ? "" : pattern.Substring(0, pattern.IndexOf('*')), ext = pattern == null ? "" : pattern.Substring(pattern.IndexOf('*') + 1);
+            foreach (var e in l)
             {
-                foreach (var fsi in new DirectoryInfo(dir).EnumerateFileSystemInfos(pattern ?? "*"))
-                {
-                    Tick(fsi.FullName);
-                    if (minAgeHours > 0 && (now - fsi.LastWriteTime).TotalHours < minAgeHours) continue;
-                    var fi = fsi as FileInfo;
-                    if (fi != null) AddItem(c, fi.FullName, fi.Length, Later(fi));
-                    else if ((fsi.Attributes & FileAttributes.ReparsePoint) == 0)
-                        AddItem(c, fsi.FullName, Util.DirSize(fsi.FullName, ct), fsi.LastWriteTime);
-                }
+                Tick(dir);
+                if (e.IsLink || !e.Name.StartsWith(pre, StringComparison.OrdinalIgnoreCase) || !e.Name.EndsWith(ext, StringComparison.OrdinalIgnoreCase)) continue;
+                if (minAgeHours > 0 && (now - e.Modified).TotalHours < minAgeHours) continue;
+                string p = dir + "\\" + e.Name;
+                long n;
+                if (pattern != null && !e.IsDir) lock (taken) if (!taken.Add(p)) continue;
+                if (!e.IsDir) AddItem(c, p, e.Size, e.Later);
+                else if (pattern == null) AddItem(c, p, FastDir.Size(p, ct, out n), e.Modified);
+                ct.ThrowIfCancellationRequested();
             }
-            catch (OperationCanceledException) { throw; }
-            catch { }
         }
 
         /// <summary>把整个文件或目录作为一个垃圾项。</summary>
@@ -167,12 +144,13 @@ namespace GeekCleaner
         {
             try
             {
-                if (File.Exists(path)) AddItem(c, path, new FileInfo(path).Length, Later(new FileInfo(path)));
+                if (File.Exists(path)) { var fi = new FileInfo(path); lock (taken) if (taken.Add(path)) AddItem(c, path, fi.Length, fi.LastWriteTime); }
                 else if (Directory.Exists(path))
                 {
-                    skipDirs.Add(path.TrimEnd('\\'));
+                    lock (skipDirs) skipDirs.Add(path.TrimEnd('\\'));
                     Tick(path);
-                    long s = Util.DirSize(path, ct);
+                    long n, s = FastDir.Size(path, ct, out n);
+                    ct.ThrowIfCancellationRequested();
                     if (s > 0) AddItem(c, path, s, Directory.GetLastWriteTime(path));
                 }
             }
@@ -180,7 +158,8 @@ namespace GeekCleaner
             catch { }
         }
 
-        public List<JunkCategory> Scan(List<string> driveRoots, Action<string> progress, CancellationToken ct)
+        /// <summary>第一步：已知位置的缓存和临时文件。之后由 DiskScan 边遍历边调用 Classify，最后 End 收尾。</summary>
+        public void Begin(List<string> driveRoots, Action<string> progress, CancellationToken ct)
         {
             this.progress = progress;
             this.ct = ct;
@@ -212,25 +191,34 @@ namespace GeekCleaner
             string od = Environment.GetEnvironmentVariable("OneDrive");
             if (!string.IsNullOrEmpty(od)) userDirs.Add(od);
 
+            foreach (string p in progDirs) progSet.Add(p.TrimEnd('\\'));
+            foreach (string p in userDirs) userSet.Add(p.TrimEnd('\\'));
+            foreach (string lib in Guard.SteamLibraries()) gameSet.Add(lib.TrimEnd('\\'));
+            foreach (string d in driveRoots) foreach (string n in new[] { "Epic Games", "WeGameApps", "XboxGames", "Riot Games", "GOG Games" }) gameSet.Add(d + n);
+            foreach (var a in Guard.KnownApps) if (a.Category == "游戏" && a.InstallLocation != null && !a.LocationGuessed) gameSet.Add(a.InstallLocation.TrimEnd('\\'));
+
+            // 类别先按显示顺序建好；同名的归到一起
+            cTmp = Cat("临时文件", "超过一天没动过的临时文件", 0);
+            cDump = Cat("崩溃记录", "程序或系统崩溃时留下，只用于调试", 0);
             if (sys)
             {
-                var c = Cat("用户临时文件", "Temp 文件夹中超过 24 小时未修改的内容", true, 0);
+                var c = Cat("临时文件", "", 0);
                 AddContents(c, Path.GetTempPath(), 24, null);
-                AddContents(c, Path.Combine(local, "Temp"), 24, null);
-                c.Items = c.Items.GroupBy(i => i.FsPath, StringComparer.OrdinalIgnoreCase).Select(g => g.First()).ToList();
+                if (!string.Equals(Path.GetTempPath().TrimEnd('\\'), Path.Combine(local, "Temp"), StringComparison.OrdinalIgnoreCase)) AddContents(c, Path.Combine(local, "Temp"), 24, null);
 
-                c = Cat("系统临时文件", "C:\\Windows\\Temp 中超过 24 小时未修改的内容", true, 0);
+                c = Cat("临时文件", "", 0);
                 AddContents(c, Path.Combine(win, "Temp"), 24, null);
 
-                c = Cat("Windows 更新下载缓存", "已安装完成的更新安装包，可安全删除", true, 0);
+                c = Cat("Windows 更新缓存", "已经装好的更新留下的安装包", 0);
                 c.StopWU = true;
+                cLog = Cat("旧日志", "超过 30 天没有写入的日志", 1);
                 AddContents(c, Path.Combine(win, @"SoftwareDistribution\Download"), 0, null);
 
-                c = Cat("传递优化缓存", "Windows 更新 P2P 分发缓存", true, 0);
+                c = Cat("Windows 更新缓存", "", 0);
                 AddContents(c, Path.Combine(win, @"ServiceProfiles\NetworkService\AppData\Local\Microsoft\Windows\DeliveryOptimization\Cache"), 0, null);
                 AddContents(c, Path.Combine(win, @"SoftwareDistribution\DeliveryOptimization"), 0, null);
 
-                c = Cat("错误报告与崩溃转储", "Windows 错误报告、内存转储文件", true, 0);
+                c = Cat("崩溃记录", "", 0);
                 AddContents(c, Path.Combine(local, "CrashDumps"), 0, null);
                 AddContents(c, Path.Combine(pdata, @"Microsoft\Windows\WER\ReportArchive"), 0, null);
                 AddContents(c, Path.Combine(pdata, @"Microsoft\Windows\WER\ReportQueue"), 0, null);
@@ -241,11 +229,11 @@ namespace GeekCleaner
                 AddContents(c, Path.Combine(win, "LiveKernelReports"), 0, "*.dmp");
                 AddWhole(c, Path.Combine(win, "MEMORY.DMP"));
 
-                c = Cat("缩略图与图标缓存", "资源管理器缩略图缓存，删除后会自动重建", true, 0);
+                c = Cat("缩略图缓存", "会自动重新生成", 0);
                 AddContents(c, Path.Combine(local, @"Microsoft\Windows\Explorer"), 0, "thumbcache_*.db");
                 AddContents(c, Path.Combine(local, @"Microsoft\Windows\Explorer"), 0, "iconcache_*.db");
 
-                c = Cat("浏览器缓存", "Chrome / Edge / Firefox 等的网页缓存（不含密码、书签、历史记录）", true, 0);
+                c = Cat("浏览器缓存", "只清网页缓存，不动密码、书签和历史记录", 0);
                 string[] chromium = {
                     Path.Combine(local, @"Google\Chrome\User Data"), Path.Combine(local, @"Microsoft\Edge\User Data"),
                     Path.Combine(local, @"BraveSoftware\Brave-Browser\User Data"), Path.Combine(local, @"360ChromeX\Chrome\User Data"),
@@ -277,18 +265,20 @@ namespace GeekCleaner
                     catch { }
                 }
 
-                c = Cat("Windows 日志文件", "系统安装与更新产生的日志 (Windows\\Logs)", true, 1);
+                c = Cat("旧日志", "", 1);
                 AddContents(c, Path.Combine(win, @"Logs\CBS"), 24, null);
                 AddContents(c, Path.Combine(win, @"Logs\DISM"), 24, null);
                 AddContents(c, Path.Combine(win, @"Logs\WindowsUpdate"), 24, null);
 
-                c = Cat("开发工具缓存", "pip / npm / NuGet 下载缓存，删除后需要时会重新下载", false, 1);
+                c = Cat("开发工具缓存", "pip、npm、NuGet 的下载缓存，用到时会重新下载", 2);
+                c.NoQuarantine = true;
                 AddWhole(c, Path.Combine(local, @"pip\cache"));
                 AddWhole(c, Path.Combine(roaming, "npm-cache"));
                 AddWhole(c, Path.Combine(local, @"npm-cache"));
                 AddWhole(c, Path.Combine(local, @"NuGet\v3-cache"));
 
-                c = Cat("显卡着色器缓存", "DirectX / NVIDIA / AMD 编译好的着色器缓存，删除后游戏首次运行会重新生成（可能短暂卡顿）", false, 1);
+                c = Cat("显卡缓存", "会自动重新生成，游戏第一次启动可能变慢", 2);
+                c.NoQuarantine = true;
                 AddContents(c, Path.Combine(local, "D3DSCache"), 24, null);
                 AddContents(c, Path.Combine(local, @"NVIDIA\DXCache"), 24, null);
                 AddContents(c, Path.Combine(local, @"NVIDIA\GLCache"), 24, null);
@@ -298,13 +288,13 @@ namespace GeekCleaner
                 AddContents(c, Path.Combine(local, @"AMD\GLCache"), 24, null);
                 AddContents(c, Path.Combine(local, @"AMD\VkCache"), 24, null);
 
-                c = Cat("下载文件夹中的旧安装包", "“下载”里超过 60 天的 exe / msi / iso 安装包，请自行确认", false, 2);
+                c = Cat("旧安装包", "“下载”里超过 60 天的安装包", 2);
                 string dl = Path.Combine(prof, "Downloads");
-                AddContentsNoSkip(c, dl, 24 * 60, "*.exe");
-                AddContentsNoSkip(c, dl, 24 * 60, "*.msi");
-                AddContentsNoSkip(c, dl, 24 * 60, "*.iso");
+                AddContents(c, dl, 24 * 60, "*.exe");
+                AddContents(c, dl, 24 * 60, "*.msi");
+                AddContents(c, dl, 24 * 60, "*.iso");
 
-                c = Cat("旧的 Windows 安装", "系统升级后留下的旧系统文件；删除后无法回退到旧版本", false, 2);
+                c = Cat("旧的 Windows", "删除后不能退回旧版本", 2);
                 c.NoQuarantine = true;
                 AddWhole(c, sysDrive + "Windows.old");
                 AddWhole(c, sysDrive + "$Windows.~BT");
@@ -312,7 +302,7 @@ namespace GeekCleaner
             }
 
             // 回收站
-            var rb = Cat("回收站", "你删除过的文件，清空后不能再还原", false, 2);
+            var rb = Cat("回收站", "你删除过的文件，清空后不能还原", 2);
             rb.NoQuarantine = true;
             foreach (string d in driveRoots)
             {
@@ -321,153 +311,125 @@ namespace GeekCleaner
                     var info = new Native.SHQUERYRBINFO();
                     info.cbSize = System.Runtime.InteropServices.Marshal.SizeOf(typeof(Native.SHQUERYRBINFO));
                     if (Native.SHQueryRecycleBin(d, ref info) == 0 && info.i64NumItems > 0)
-                        rb.Items.Add(new JunkItem { FsPath = "回收站 (" + d.TrimEnd('\\') + ")  共 " + info.i64NumItems + " 个对象", Size = info.i64Size, Checked = false, Risk = 2, NoQuarantine = true, RecycleDrive = d, CatName = rb.Name, Why = "回收站里是你已经删除过的文件，清空后不能再还原" });
+                        rb.Items.Add(new JunkItem { FsPath = "回收站 " + d.TrimEnd('\\') + "（" + info.i64NumItems + " 个文件）", Size = info.i64Size, Checked = false, Risk = 2, NoQuarantine = true, RecycleDrive = d, CatName = rb.Name, Why = "清空后不能还原" });
                 }
                 catch { }
             }
 
-            // 全盘遍历
-            cTmp = Cat("全盘临时文件", "*.tmp / *.temp / ~$* / Thumbs.db，超过 24 小时未修改（代码项目内的不算）", true, 1);
-            cDump = Cat("全盘崩溃转储文件", "*.dmp / *.mdmp / *.hdmp 程序崩溃转储", true, 0);
-            cPartial = Cat("未完成的下载", "超过 7 天的 *.crdownload / *.part / *.partial", false, 1);
-            cLog = Cat("旧日志文件", "超过 30 天未修改的 *.log（代码项目内的不算），请自行确认", false, 1);
-            cBak = Cat("备份与旧文件", "超过 30 天未修改的 *.bak / *.old，请自行确认", false, 2);
-            cBig = Cat("大文件 (≥1 GB，仅供参考)", "不一定是垃圾，列出来供你判断是否还需要（程序和游戏目录里的不列出）", false, 3);
-            try
-            {
-                Parallel.ForEach(driveRoots, delegate(string d) { Walk(d, 0, 0); });
-            }
-            catch (AggregateException ae)
-            {
-                if (ae.Flatten().InnerExceptions.Any(x => x is OperationCanceledException)) throw new OperationCanceledException();
-                throw;
-            }
-
-            foreach (var c in cats)
-            {
-                foreach (var it in c.Items) it.Rate();
-                c.Items.Sort(ByPriority);
-            }
-            return cats.Where(c => c.Items.Count > 0).ToList();
+            // 遍历磁盘时逐个甄别的类别
+            cLog = Cat("旧日志", "超过 30 天没有写入的日志", 1);
+            cPartial = Cat("没下完的文件", "超过 7 天没有继续的下载", 2);
+            cBak = Cat("备份文件", "超过 30 天的 .bak 和 .old", 2);
+            cMine = Cat("散落的临时文件", "不在程序目录里的临时文件和旧日志，可能是你自己留的", 2);
+            cKeep = Cat("可能有用的备份", "在个人文件夹、程序或代码项目里，可能是特意留的", 3);
+            cBig = Cat("大文件", "1 GB 以上，不一定是垃圾", 3);
         }
 
-        static int ByPriority(JunkItem a, JunkItem b)
+        /// <summary>收尾：各类按大小排好，去掉空类别，按“放心 → 先看 → 由你判断”排列。</summary>
+        public List<JunkCategory> End()
         {
-            int c = b.Score.CompareTo(a.Score);
-            return c != 0 ? c : b.Size.CompareTo(a.Size);
+            foreach (var c in cats) c.Items.Sort((a, b) => b.Size.CompareTo(a.Size));
+            return cats.Where(c => c.Items.Count > 0).OrderBy(c => c.Level).ThenByDescending(c => c.Total).ToList();
         }
 
-        /// <summary>虚拟分类：把所有项目放在一起按清理优先级排序（与各分类共享同一批对象）。</summary>
-        public static JunkCategory Overview(List<JunkCategory> cats)
+        /// <summary>子文件夹的甄别上下文；-1 表示里面的文件都不参与甄别。遍历自上而下，所以只需比较文件夹本身。</summary>
+        public int ChildContext(string path, string name, int parentDepth, int ctx)
         {
-            var o = new JunkCategory { Name = "综合清理建议", Hint = "全部项目按「重要程度 + 闲置时间 + 大小」评分排序", Virtual = true, DefaultChecked = true };
-            foreach (var c in cats) if (!c.Virtual) o.Items.AddRange(c.Items);
-            o.Items.Sort(ByPriority);
-            return o;
+            if (ctx < 0 || (parentDepth == 0 && RootSkip.Contains(name)) || AnySkip.Contains(name) || skipDirs.Contains(path)) return -1;
+            if (ctx != 0) return ctx;
+            return progSet.Contains(path) ? 1 : userSet.Contains(path) ? 2 : 0;
         }
 
-        void AddContentsNoSkip(JunkCategory c, string dir, int minAgeHours, string pattern)
-        {
-            AddContents(c, dir, minAgeHours, pattern);
-            skipDirs.Remove(dir.TrimEnd('\\'));
-        }
-
-        int ContextOf(string dir, int inherited)
-        {
-            if (inherited != 0) return inherited;
-            foreach (string p in progDirs) if (Util.IsUnder(dir, p)) return 1;
-            foreach (string p in userDirs) if (Util.IsUnder(dir, p)) return 2;
-            return 0;
-        }
-
-        void Walk(string dir, int depth, int ctxIn)
-        {
-            Tick(dir);
-            int ctx = depth == 0 ? 0 : ContextOf(dir, ctxIn);
-            var subdirs = new List<string>();
-            var files = new List<FileInfo>();
-            try
-            {
-                foreach (var fsi in new DirectoryInfo(dir).EnumerateFileSystemInfos())
-                {
-                    FileAttributes a = fsi.Attributes;
-                    var fi = fsi as FileInfo;
-                    if (fi == null && string.Equals(fsi.Name, ".git", StringComparison.OrdinalIgnoreCase)) ctx = 3; // 代码仓库
-                    if ((a & FileAttributes.ReparsePoint) != 0) continue;
-                    if (fi == null)
-                    {
-                        string n = fsi.Name;
-                        if (depth == 0 && RootSkip.Contains(n)) continue;
-                        if (AnySkip.Contains(n) || skipDirs.Contains(fsi.FullName)) continue;
-                        subdirs.Add(fsi.FullName);
-                    }
-                    else
-                    {
-                        if (string.Equals(fi.Name, ".git", StringComparison.OrdinalIgnoreCase)) ctx = 3; // 子模块 / 工作树
-                        files.Add(fi);
-                    }
-                }
-                foreach (var fi in files) Classify(fi, fi.Attributes, ctx);
-            }
-            catch (OperationCanceledException) { throw; }
-            catch { }
-            if (depth <= 1) Parallel.ForEach(subdirs, delegate(string s) { Walk(s, depth + 1, ctx); });
-            else foreach (string s in subdirs) Walk(s, depth + 1, ctx);
-        }
+        public bool IsProgram(string path) { return progSet.Contains(path); }
+        public bool IsGameDir(string path) { return gameSet.Contains(path); }
 
         static readonly HashSet<string> VDisk = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
             ".vhd", ".vhdx", ".vmdk", ".vdi", ".qcow2", ".avhdx", ".vmem", ".vmsn"
         };
 
         /// <summary>
+        /// 程序自己存数据的地方：程序和游戏目录、AppData、ProgramData、Windows；临时文件还包括名叫 Temp / Tmp 的文件夹。
+        /// 其他位置的日志和临时文件可能是用户自己的项目记录，不能默认勾选，更不能直接永久删除。
+        /// </summary>
+        public static bool ProgramData(string path, int ctx, bool temp)
+        {
+            if (ctx == 2 || path.IndexOf("\\DwnlData\\", StringComparison.OrdinalIgnoreCase) > 0) return false;     // DwnlData：IDM 的续传记录
+            if (ctx == 1) return true;
+            foreach (string s in new[] { "\\AppData\\", "\\ProgramData\\", "\\Windows\\" }) if (path.IndexOf(s, StringComparison.OrdinalIgnoreCase) > 0) return true;
+            return temp && (path.IndexOf("\\Temp\\", StringComparison.OrdinalIgnoreCase) > 0 || path.IndexOf("\\Tmp\\", StringComparison.OrdinalIgnoreCase) > 0);
+        }
+
+        static readonly HashSet<string> DbExt = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { ".ldb", ".sst", ".edb", ".jrs", ".jcp", ".chk", ".ldf", ".ibd" };
+
+        /// <summary>
+        /// 数据库文件夹（LevelDB / RocksDB、Windows 的 ESE、SQL 数据库等）。里面的 000020.log、V01.log 是数据本身，
+        /// 不是日志，删掉会丢失网页数据、登录状态或聊天记录，所以整个文件夹都不列入垃圾。
+        /// </summary>
+        public static bool IsDbDir(IEnumerable<string> names)
+        {
+            foreach (string n in names)
+                if (n.Equals("CURRENT", StringComparison.OrdinalIgnoreCase) || n.StartsWith("MANIFEST-", StringComparison.OrdinalIgnoreCase) || DbExt.Contains(Path.GetExtension(n))) return true;
+            return false;
+        }
+
+        /// <summary>日志是文字。开头含有空字节（UTF-16 除外）的是数据文件；读不了的也当作不是日志。</summary>
+        public static bool LooksText(string path)
+        {
+            try
+            {
+                using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                {
+                    var b = new byte[1024];
+                    int n = fs.Read(b, 0, b.Length);
+                    if (n >= 2 && ((b[0] == 0xFF && b[1] == 0xFE) || (b[0] == 0xFE && b[1] == 0xFF))) return true;
+                    return n > 0 && Array.IndexOf(b, (byte)0, 0, n) < 0;
+                }
+            }
+            catch { return false; }
+        }
+
+        /// <summary>
         /// 按扩展名 + 所在位置 + 闲置时间甄别。同一种文件放在不同位置，重要程度不同：
         /// 代码项目里的 .log / .tmp 可能是项目文件，程序目录里的 .bak 多半是程序自己的配置备份，
         /// 程序和游戏目录里的大文件是程序数据 —— 这些要么不列出，要么降为「自行判断」。
         /// </summary>
-        void Classify(FileInfo fi, FileAttributes a, int ctx)
+        public void Classify(string path, FastDir.Ent f, string ext, int ctx)
         {
-            string name = fi.Name;
-            bool thumbs = string.Equals(name, "Thumbs.db", StringComparison.OrdinalIgnoreCase);
-            if ((a & FileAttributes.System) != 0 && !thumbs) return;
-            string ext = fi.Extension.ToLowerInvariant();
-            double ageH = (now - fi.LastWriteTime).TotalHours;
-            long len = fi.Length;
+            string name = f.Name;
+            bool thumbs = string.Equals(name, "Thumbs.db", StringComparison.OrdinalIgnoreCase), office = name.StartsWith("~$");
+            if ((f.Attr & FileAttributes.System) != 0 && !thumbs) return;
+            bool tmp = thumbs || office || ext == ".tmp" || ext == ".temp", bak = ext == ".bak" || ext == ".old";
+            if (!tmp && !bak && f.Size < GB && ext != ".dmp" && ext != ".mdmp" && ext != ".hdmp" && ext != ".crdownload" && ext != ".part" && ext != ".partial" && ext != ".log") return;
+            if (taken.Contains(path)) return;
+            double ageH = (now - f.Modified).TotalHours;
             string where = CtxNames[ctx];
-            string idle = ageH >= 48 ? "，" + (int)(ageH / 24) + " 天未修改" : "";
 
-            if (ext == ".tmp" || ext == ".temp" || thumbs || name.StartsWith("~$"))
+            if (tmp)
             {
-                if (ctx == 3) return;
-                if (ageH < (ctx == 1 ? 24 * 7 : 24)) return;
-                string why = thumbs ? "资源管理器缩略图缓存 Thumbs.db" : name.StartsWith("~$") ? "Office 打开文档时留下的临时锁文件 (~$)" : "临时文件 (" + ext + ")";
-                AddItem(cTmp, fi.FullName, len, Later(fi), ctx == 2 ? 2 : cTmp.Risk, why + idle + (where.Length > 0 ? "，" + where : ""));
+                if (ctx == 3 || ageH < (ctx == 1 ? 24 * 7 : 24)) return;
+                string why = thumbs ? "缩略图缓存" : office ? "Office 留下的锁定文件" : "临时文件";
+                if (!thumbs && !ProgramData(path, ctx, true)) AddItem(cMine, path, f.Size, f.Later, 2, why); else AddItem(cTmp, path, f.Size, f.Later, 1, why);
             }
             else if (ext == ".dmp" || ext == ".mdmp" || ext == ".hdmp")
             {
-                if (ctx == 3 || ageH < 24) return;
-                AddItem(cDump, fi.FullName, len, Later(fi), cDump.Risk, "程序崩溃时生成的内存转储，只用于调试" + idle);
+                if (ctx != 3 && ageH >= 24) AddItem(cDump, path, f.Size, f.Later, 0, "崩溃时的内存记录");
             }
             else if (ext == ".crdownload" || ext == ".part" || ext == ".partial")
             {
-                if (ageH >= 24 * 7) AddItem(cPartial, fi.FullName, len, Later(fi), cPartial.Risk, "浏览器 / 下载工具没下载完的文件" + idle);
+                if (ageH >= 24 * 7) AddItem(cPartial, path, f.Size, f.Later, 2, "没有下载完");
             }
             else if (ext == ".log")
             {
-                if (ctx == 3 || ageH < 24 * 30 || len == 0) return;
-                AddItem(cLog, fi.FullName, len, Later(fi), ctx == 2 ? 2 : cLog.Risk, "旧日志" + idle + (where.Length > 0 ? "，" + where : ""));
+                if (ctx == 3 || ageH < 24 * 30 || f.Size == 0 || !LooksText(path)) return;
+                if (!ProgramData(path, ctx, false)) AddItem(cMine, path, f.Size, f.Modified, 2, "旧日志"); else AddItem(cLog, path, f.Size, f.Modified, 1, "旧日志");
             }
-            else if (ext == ".bak" || ext == ".old")
+            else if (bak)
             {
                 if (ageH < 24 * 30) return;
-                if (ctx != 0) AddItem(cBak, fi.FullName, len, Later(fi), 3, "备份文件" + idle + "，" + where + "，可能是程序或你自己留的备份");
-                else AddItem(cBak, fi.FullName, len, Later(fi), cBak.Risk, "备份 / 旧版本文件" + idle);
+                if (ctx != 0) AddItem(cKeep, path, f.Size, f.Later, 3, where); else AddItem(cBak, path, f.Size, f.Later, 2, "旧备份");
             }
-            else if (len >= GB)
-            {
-                if (ctx == 1) return; // 程序、游戏自己的数据
-                if (VDisk.Contains(ext)) AddItem(cBig, fi.FullName, len, Later(fi), 3, "虚拟磁盘（WSL / 虚拟机 / Docker 可能正在使用），删了里面的系统和数据都会丢失");
-                else AddItem(cBig, fi.FullName, len, Later(fi), 3, "大文件" + idle + (where.Length > 0 ? "，" + where : "") + "，是否还要请你判断");
-            }
+            else if (ctx != 1)
+                AddItem(cBig, path, f.Size, f.Later, 3, VDisk.Contains(ext) ? "虚拟机磁盘，删除会丢失里面的全部内容" : where.Length > 0 ? where : "大文件");
         }
 
         // ================= 清理 =================
@@ -495,21 +457,21 @@ namespace GeekCleaner
                         if (it.RecycleDrive != null)
                         {
                             int hr = Native.SHEmptyRecycleBin(IntPtr.Zero, it.RecycleDrive, 7);
-                            if (hr == 0) { r.Freed += it.Size; r.Deleted++; }
+                            if (hr == 0) { r.Freed += it.Size; r.Deleted++; r.Gone.Add(it.FsPath); }
                             else { r.Failed.Add(it.FsPath); keep.Add(it); }
                             continue;
                         }
                         if (it.Risk >= 2 && !it.NoQuarantine)
                         {
                             // 需要确认的项目（备份、旧安装包、大文件…）先移入隔离区，可恢复
-                            if (q == null) q = Quarantine.Begin("垃圾清理");
-                            if (q.Move(it.FsPath, it.Size)) { r.Quarantined += it.Size; r.Deleted++; }
+                            if (q == null) q = Quarantine.Begin("清理");
+                            if (q.Move(it.FsPath, it.Size)) { r.Quarantined += it.Size; r.Deleted++; r.Gone.Add(it.FsPath); }
                             else { r.Failed.Add(it.FsPath); keep.Add(it); } // 移不进隔离区就不删：绝不改成永久删除
                             continue;
                         }
                         int before = r.Failed.Count;
                         r.Freed += Util.DeleteTree(it.FsPath, r.Failed, false);
-                        if (r.Failed.Count == before) r.Deleted++;
+                        if (r.Failed.Count == before) { r.Deleted++; r.Gone.Add(it.FsPath); }
                         else if (File.Exists(it.FsPath) || Directory.Exists(it.FsPath)) keep.Add(it);
                     }
                     c.Items = keep;

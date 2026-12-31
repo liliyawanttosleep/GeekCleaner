@@ -18,6 +18,7 @@ namespace GeekCleaner
         public long Quarantined;      // 移入隔离区的字节数
         public int QuarantinedCount;
         public bool Canceled;
+        public string Batch;          // 隔离批次的名称，恢复和抹除时用
 
         public void Fail(LeftoverItem it, string why)
         {
@@ -225,6 +226,7 @@ namespace GeekCleaner
                     catch (Exception ex) { r.Fail(it, ex.Message.Trim()); }
                 }
             q.Finish(null);
+            r.Batch = q.Name;
             r.Quarantined = q.Moved;
             r.QuarantinedCount = q.Count;
             return r;

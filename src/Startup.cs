@@ -31,13 +31,13 @@ namespace GeekCleaner
             {
                 switch (Source)
                 {
-                    case StartSource.RunUser: return "注册表·当前用户";
-                    case StartSource.RunMachine: return "注册表·所有用户";
-                    case StartSource.RunMachine32: return "注册表·所有用户(32位)";
-                    case StartSource.FolderUser: return "启动文件夹·当前用户";
-                    case StartSource.FolderCommon: return "启动文件夹·所有用户";
-                    case StartSource.Task: return "计划任务（登录时）";
-                    case StartSource.Store: return "商店应用启动任务";
+                    case StartSource.RunUser: return "登录时";
+                    case StartSource.RunMachine: return "登录时，所有用户";
+                    case StartSource.RunMachine32: return "登录时，所有用户";
+                    case StartSource.FolderUser: return "启动文件夹";
+                    case StartSource.FolderCommon: return "启动文件夹，所有用户";
+                    case StartSource.Task: return "计划任务";
+                    case StartSource.Store: return "商店应用";
                     default: return "";
                 }
             }
@@ -336,17 +336,17 @@ namespace GeekCleaner
             else if (!it.Candidate && it.Source != StartSource.Store && it.Exe != null)
                 it.Missing = true;
 
-            if (it.Candidate) { it.Advice = "勾选即开机自动启动"; return; }
-            if (it.Missing) { it.Advice = "要启动的程序已不存在，是失效项，可以删除"; it.Keep = false; return; }
+            if (it.Candidate) { it.Advice = ""; return; }
+            if (it.Missing) { it.Advice = "程序已不存在，可以删除"; it.Keep = false; return; }
             string cat = a != null ? a.Category : "";
             if ((a != null && a.Importance == 0) || KeepCat.IsMatch(cat ?? "") || KeepName.IsMatch(it.Name + " " + it.Command + " " + it.Publisher))
             {
                 it.Keep = true;
-                it.Advice = "驱动、安全、输入或同步类组件，建议保留";
+                it.Advice = "建议保留：驱动、安全、输入或同步";
             }
-            else if (it.AddedByUs) it.Advice = "由 GeekCleaner 加入；取消勾选即移除";
-            else if (it.Locked) it.Advice = "由系统策略控制，不能在这里修改";
-            else it.Advice = it.Enabled ? "可按需关闭：关闭后开机更快，需要时手动打开" : "已禁止开机启动，勾选可恢复";
+            else if (it.AddedByUs) it.Advice = "你在这里加的";
+            else if (it.Locked) it.Advice = "由系统策略控制，不能改";
+            else it.Advice = it.Enabled ? "可以关掉，用时再打开" : "";
         }
 
         // ------------------------------------------------------------------
@@ -482,6 +482,11 @@ namespace GeekCleaner
                             q.Finish(null);
                         }
                         return null;
+                    case StartSource.Task:
+                        {
+                            var r = Remover.Delete(new List<LeftoverItem> { new LeftoverItem { Kind = LeftKind.Task, FsPath = it.TaskPath } }, "启动项 " + it.Name, null, System.Threading.CancellationToken.None);
+                            return r.Reasons.Count > 0 ? r.Reasons.Values.First() : null;
+                        }
                     default: return "这种启动项请在对应的程序或任务计划程序里删除。";
                 }
             }

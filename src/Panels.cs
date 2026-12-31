@@ -16,7 +16,7 @@ namespace GeekCleaner
         AppEntry app;
         List<AppEntry> multi;
 
-        public static readonly Color[] LevelColors = { Theme.Accent2, Theme.Accent, Theme.Sub, Theme.Warn };
+        public static readonly Color[] LevelColors = { Theme.Warn, Theme.Accent2, Theme.Sub, Theme.Accent };
 
         public void Show(AppEntry a) { app = a; multi = null; Invalidate(); }
         public void ShowMany(List<AppEntry> l) { app = null; multi = l; Invalidate(); }
@@ -34,23 +34,16 @@ namespace GeekCleaner
             const TextFormatFlags fl = TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.VerticalCenter;
             int x0 = S(18), y = S(16), w = Width - S(36);
 
-            if (app == null && multi == null)
-            {
-                TextRenderer.DrawText(g, "在上面的列表里选中一个程序，这里会显示它的主要功能、开发公司、占用空间、安装时间、最近使用时间和重要级别。",
-                    Theme.Ui, new Rectangle(x0, S(6), w, Height - S(8)), Theme.Sub, fl);
-                return;
-            }
+            if (app == null && multi == null) return;
             if (multi != null)
             {
                 long sum = multi.Where(m => m.Size > 0).Sum(m => m.Size);
                 int core = multi.Count(m => m.Importance == 0);
                 TextRenderer.DrawText(g, "已选中 " + multi.Count + " 个程序" + (sum > 0 ? "，合计约 " + Util.FormatSize(sum) : ""), Theme.UiBold,
                     new Rectangle(x0, y, w, S(22)), Theme.Text, fl);
-                string t = "可以点击「卸载并清理」批量处理（Ctrl / Shift 多选）。";
-                if (core > 0) t = "⚠ 其中 " + core + " 个是「核心·勿删」级别（驱动、运行库、安全软件或游戏平台），建议不要卸载。  " + t;
-                TextRenderer.DrawText(g, t, Theme.Ui, new Rectangle(x0, y + S(30), w, S(22)), core > 0 ? Theme.Warn : Theme.Sub, fl);
+                if (core > 0) TextRenderer.DrawText(g, "其中 " + core + " 个不建议删：驱动、运行库、安全软件或游戏平台。", Theme.Ui, new Rectangle(x0, y + S(30), w, S(22)), Theme.Warn, fl);
                 TextRenderer.DrawText(g, string.Join("、", multi.Take(12).Select(m => m.Name)) + (multi.Count > 12 ? " …" : ""), Theme.Small,
-                    new Rectangle(x0, y + S(58), w, S(20)), Theme.Sub, fl);
+                    new Rectangle(x0, y + S(core > 0 ? 58 : 30), w, S(20)), Theme.Sub, fl);
                 return;
             }
 
@@ -69,166 +62,150 @@ namespace GeekCleaner
                 TextRenderer.DrawText(g, a.ImportanceWhy, Theme.Small, new Rectangle((int)pr.Right + S(10), y, x0 + w - (int)pr.Right - S(10), S(20)), c, fl);
             }
             y += S(30);
-            Field(g, x0, y, w, "主要功能", a.FunctionText.Length > 0 ? a.FunctionText : "—");
-            y += S(26);
             int cw = w / 3;
-            string used = a.IdleDays < 0 ? "没有记录（未通过开始菜单 / 桌面启动过，或记录被清除）" :
-                a.LastUsed.ToString("yyyy-MM-dd") + "（" + a.UsedText + (a.RunCount > 0 ? "，记录到 " + a.RunCount + " 次" : "") + "）";
-            Field(g, x0, y, cw - S(10), "开发公司", a.Publisher.Length > 0 ? a.Publisher : "未知");
-            Field(g, x0 + cw, y, cw - S(10), "版本", a.Version.Length > 0 ? a.Version : "—");
-            Field(g, x0 + 2 * cw, y, cw, "类型", a.KindText + (a.Launcher != null ? " · " + a.Launcher : ""));
-            y += S(26);
-            Field(g, x0, y, cw - S(10), "占用空间", a.Size >= 0 ? Util.FormatSize(a.Size) : (a.DetailsLoaded ? "未知" : "计算中…"));
-            Field(g, x0 + cw, y, cw - S(10), "安装时间", a.InstallDate.Length > 0 ? a.InstallDate : "未知");
-            Field(g, x0 + 2 * cw, y, cw, "最近使用", used);
-            y += S(26);
-            string loc = a.InstallLocation != null ? a.InstallLocation + (a.LocationNote.Length > 0 ? "   （" + a.LocationNote + "）" : "")
-                                                   : "未知" + (a.LocationNote.Length > 0 ? "（" + a.LocationNote + "）" : "");
-            Field(g, x0, y, w, "安装位置", loc);
-            if (a.AdviceText.Length > 0 && a.Importance != 0)
-            {
-                y += S(26);
-                Field(g, x0, y, w, "建议", a.AdviceText + (a.AdviceWhy.Length > 0 ? "：" + a.AdviceWhy : ""));
-            }
+            Field(g, x0, y, cw - S(10), "公司", a.Publisher.Length > 0 ? a.Publisher : "未知");
+            Field(g, x0 + cw, y, cw - S(10), "版本", a.Version.Length > 0 ? a.Version : "未知");
+            Field(g, x0 + 2 * cw, y, cw, "安装于", a.InstallDate.Length > 0 ? a.InstallDate : "未知");
+            y += S(25);
+            Field(g, x0, y, w, "用途", a.Function.Length > 0 ? a.Function : "未知");
+            y += S(25);
+            Field(g, x0, y, w, "位置", a.InstallLocation != null ? a.InstallLocation + (a.LocationGuessed ? "（推断的）" : "") : "未知");
         }
 
         static void Field(Graphics g, int x, int y, int w, string label, string value)
         {
             const TextFormatFlags fl = TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.VerticalCenter;
-            int lw = S(66);
+            int lw = S(52);
             TextRenderer.DrawText(g, label, Theme.Small, new Rectangle(x, y, lw, S(22)), Theme.Sub, fl);
             TextRenderer.DrawText(g, value, Theme.Ui, new Rectangle(x + lw, y, Math.Max(10, w - lw), S(22)), Theme.Text, fl);
         }
     }
 
-    /// <summary>隔离区管理：查看、恢复、永久删除。</summary>
-    class QuarantineForm : Form
+    // =====================================================================
+    //  隔离区页
+    // =====================================================================
+    partial class MainForm
     {
-        readonly DarkList lv = new DarkList();
-        readonly Label sum = new Label();
+        readonly Panel pageQuar = new Panel();
+        PageHead quarHead;
+        Btn quarRestore, quarOne, quarErase;
+        readonly DarkList quarList = new DarkList(), quarItems = new DarkList();
         List<QBatch> batches = new List<QBatch>();
-        bool busy;
 
-        public QuarantineForm()
+        void BuildQuar()
         {
-            Text = "隔离区";
-            Font = Theme.Ui;
-            BackColor = Theme.Bg;
-            ForeColor = Theme.Text;
-            if (Theme.AppIcon != null) Icon = Theme.AppIcon;
-            StartPosition = FormStartPosition.CenterParent;
-            ClientSize = new Size(Theme.S(980), Theme.S(560));
-            MinimumSize = new Size(Theme.S(720), Theme.S(380));
-            MinimizeBox = false;
-            ShowInTaskbar = false;
-            HandleCreated += delegate { Theme.DarkTitle(this); };
+            quarHead = new PageHead("隔离区", "");
+            quarRestore = Action("恢复这一批", null, 1, delegate { RestoreBatch(); }, "把文件、注册信息和系统改动都放回原处");
+            quarOne = Action("只恢复选中的文件", null, 0, delegate { RestoreFiles(); }, null);
+            quarErase = Action("永久抹除", null, 0, delegate { EraseBatch(); }, "立即删除这一批，释放空间");
+            quarHead.Buttons(quarRestore, quarOne, quarErase);
 
-            var head = new Panel { Dock = DockStyle.Top, Height = Theme.S(88), BackColor = Theme.Bg };
-            head.Controls.Add(new Label { Text = "隔离区", Font = new Font("Microsoft YaHei UI", 13f, FontStyle.Bold), ForeColor = Theme.Text,
-                AutoSize = true, Location = new Point(Theme.S(24), Theme.S(16)) });
-            head.Controls.Add(new Label { Text = "卸载残留、需要确认的垃圾文件会先移到这里（同一磁盘内移动，不额外占空间），保留 " + Quarantine.RetainDays +
-                " 天后自动永久删除。恢复会放回原位置，并导入当时的注册表备份。", ForeColor = Theme.Sub, AutoSize = true, Location = new Point(Theme.S(26), Theme.S(52)) });
+            quarList.Dock = DockStyle.Left;
+            quarList.Width = S(340);
+            quarList.RowHeight(S(46));
+            quarList.Columns.Add("移入的内容", S(240));
+            quarList.Columns.Add("大小", S(90), HorizontalAlignment.Right);
+            quarList.FillColumn = 0;
+            quarList.EmptyText = "隔离区是空的";
+            quarList.SubGetter = li => { var b = (QBatch)li.Tag; return b.Created.ToString("M 月 d 日 HH:mm") + "  ·  " + (b.Entries.Count + b.Actions.Count) + " 项，还剩 " + Math.Max(0, Quarantine.RetainDays - b.AgeDays) + " 天"; };
+            quarList.SelectedIndexChanged += delegate { FillQuarItems(); };
 
-            lv.Dock = DockStyle.Fill;
-            lv.MultiSelect = true;
-            lv.Columns.Add("内容", Theme.S(360));
-            lv.Columns.Add("移入时间", Theme.S(150));
-            lv.Columns.Add("项目数", Theme.S(80), HorizontalAlignment.Right);
-            lv.Columns.Add("大小", Theme.S(100), HorizontalAlignment.Right);
-            lv.Columns.Add("剩余", Theme.S(90), HorizontalAlignment.Right);
-            lv.FillColumn = 0;
-            lv.EmptyText = "隔离区是空的";
-            lv.SelectedIndexChanged += delegate
-            {
-                if (lv.SelectedItems.Count != 1) return;
-                var b = (QBatch)lv.SelectedItems[0].Tag;
-                sum.Text = string.Join("；", b.Entries.Take(4).Select(x => x[2]).ToArray()) + (b.Entries.Count > 4 ? " …" : "");
-            };
-            var wrap = new Panel { Dock = DockStyle.Fill, Padding = new Padding(Theme.S(24), 0, Theme.S(16), 0), BackColor = Theme.Bg };
-            wrap.Controls.Add(lv);
+            quarItems.Dock = DockStyle.Fill;
+            quarItems.MultiSelect = true;
+            quarItems.RowHeight(S(46));
+            quarItems.Columns.Add("原来的位置", S(400));
+            quarItems.FillColumn = 0;
+            quarItems.EmptyText = "";
+            quarItems.SubGetter = li => { var e = li.Tag as string[]; return e == null ? "随整批恢复" : FolderOf(e[2]); };
+            quarItems.SelectedIndexChanged += delegate { quarHead.Toggle(quarOne, PickedEntries().Count > 0); };
 
-            var foot = new Panel { Dock = DockStyle.Bottom, Height = Theme.S(64), BackColor = Theme.Bg };
-            var bRestore = new Btn("恢复所选", null, 1);
-            var bPurge = new Btn("永久抹除所选", null, 2);
-            var bOpen = new Btn("打开文件夹", null, 0);
-            var bClose = new Btn("关闭", null, 0);
-            int y = Theme.S(15);
-            bRestore.Location = new Point(Theme.S(24), y);
-            bPurge.Location = new Point(bRestore.Right + Theme.S(8), y);
-            bOpen.Location = new Point(bPurge.Right + Theme.S(8), y);
-            sum.AutoSize = false;
-            sum.AutoEllipsis = true;
-            sum.ForeColor = Theme.Sub;
-            sum.SetBounds(bOpen.Right + Theme.S(16), y + Theme.S(8), foot.Width - bClose.Width - Theme.S(48) - bOpen.Right, Theme.S(22));
-            sum.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
-            bClose.Location = new Point(foot.Width - bClose.Width - Theme.S(24), y);
-            bClose.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-            foot.Controls.AddRange(new Control[] { bRestore, bPurge, bOpen, sum, bClose });
-
-            bClose.Click += delegate { Close(); };
-            bOpen.Click += delegate
-            {
-                var s = Sel();
-                string d = s.Count > 0 ? s[0].Dirs[0] : Quarantine.AllRoots().FirstOrDefault();
-                if (d != null) Process.Start("explorer.exe", "\"" + d + "\"");
-            };
-            bRestore.Click += async delegate
-            {
-                var s = Sel();
-                if (s.Count == 0 || busy) return;
-                if (MessageBox.Show(this, "把选中的 " + s.Count + " 批内容恢复到原来的位置，并导入当时的注册表备份？", "恢复",
-                        MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
-                busy = true; sum.Text = "正在恢复…";
-                var failed = await Task.Run(() => s.SelectMany(b => Quarantine.Restore(b, true, null)).ToList());
-                busy = false;
-                bool svc = s.Any(b => b.Actions.Any(a => a[1] == "reg"));
-                MessageBox.Show(this, failed.Count == 0 ? "已恢复。" + (svc ? "\r\n如果其中有系统服务，重启后生效。" : "") : "部分未能恢复：\r\n" + string.Join("\r\n", failed.Take(15)), "恢复结果");
-                Reload();
-            };
-            bPurge.Click += async delegate
-            {
-                var s = Sel();
-                if (s.Count == 0 || busy) return;
-                long size = s.Sum(b => b.Size);
-                if (MessageBox.Show(this, "永久抹除选中的 " + s.Count + " 批内容（" + Util.FormatSize(size) + "）？\r\n\r\n文件和注册表备份会一起删除，之后无法恢复。", "永久抹除",
-                        MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
-                busy = true; sum.Text = "正在删除…";
-                long freed = await Task.Run(() => s.Sum(b => Quarantine.Erase(b)));
-                busy = false;
-                sum.Text = "已释放 " + Util.FormatSize(freed);
-                Reload();
-            };
-
-            Controls.Add(wrap);
-            Controls.Add(head);
-            Controls.Add(foot);
-            Shown += delegate { Reload(); };
+            var right = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Bg, Padding = new Padding(S(20), 0, 0, 0) };
+            right.Controls.Add(quarItems);
+            var wrap = Wrap();
+            wrap.Controls.Add(right);
+            wrap.Controls.Add(quarList);
+            pageQuar.Controls.Add(wrap);
+            pageQuar.Controls.Add(quarHead);
         }
 
-        List<QBatch> Sel()
+        QBatch CurBatch() { return quarList.SelectedItems.Count == 0 ? null : (QBatch)quarList.SelectedItems[0].Tag; }
+
+        List<string[]> PickedEntries()
         {
-            var l = new List<QBatch>();
-            foreach (ListViewItem li in lv.SelectedItems) l.Add((QBatch)li.Tag);
-            if (l.Count == 0 && batches.Count > 0) MessageBox.Show(this, "请先选中要处理的批次。", Text);
+            var l = new List<string[]>();
+            foreach (ListViewItem li in quarItems.SelectedItems) { var e = li.Tag as string[]; if (e != null) l.Add(e); }
             return l;
         }
 
-        async void Reload()
+        async void LoadQuar()
         {
-            sum.Text = "正在读取…";
+            var cur = CurBatch();
+            string keep = cur == null ? null : cur.Name;
+            quarList.EmptyText = "正在读取…";
+            quarList.Invalidate();
             batches = await Task.Run(() => Quarantine.List());
-            lv.BeginUpdate();
-            lv.Items.Clear();
-            foreach (var b in batches)
+            quarList.EmptyText = "隔离区是空的";
+            quarList.BeginUpdate();
+            quarList.Items.Clear();
+            foreach (var b in batches) quarList.Items.Add(new ListViewItem(new[] { b.Label, Util.FormatSize(b.Size) }) { Tag = b, Selected = b.Name == keep });
+            if (quarList.Items.Count > 0 && quarList.SelectedItems.Count == 0) quarList.Items[0].Selected = true;
+            quarList.EndUpdate();
+            quarList.Fit();
+            FillQuarItems();
+            if (batches.Count == 0) quarHead.Set("隔离区是空的", "", "清除的内容会先放在这里，" + Quarantine.RetainDays + " 天内可以恢复。");
+            else quarHead.Set("隔离区占用", OverviewView.Short(batches.Sum(b => b.Size)), "满 " + Quarantine.RetainDays + " 天自动删除并释放空间；在此之前可以恢复。");
+        }
+
+        void FillQuarItems()
+        {
+            var b = CurBatch();
+            quarItems.BeginUpdate();
+            quarItems.Items.Clear();
+            if (b != null)
             {
-                int left = Math.Max(0, Quarantine.RetainDays - b.AgeDays);
-                var li = new ListViewItem(new[] { b.Label, b.Created.ToString("yyyy-MM-dd HH:mm"), (b.Entries.Count + b.Actions.Count).ToString(), Util.FormatSize(b.Size), left + " 天" });
-                li.Tag = b;
-                lv.Items.Add(li);
+                foreach (var e in b.Entries.Take(2000)) quarItems.Items.Add(new ListViewItem(NameOf(e[2])) { Tag = e });
+                int reg = b.Actions.Count + (b.RegBackup != null ? 1 : 0);
+                if (reg > 0) quarItems.Items.Add(new ListViewItem("注册信息和系统改动的备份，" + reg + " 份"));
             }
-            lv.EndUpdate();
-            lv.Fit();
-            sum.Text = "共 " + batches.Count + " 批，" + Util.FormatSize(batches.Sum(b => b.Size));
+            quarItems.EndUpdate();
+            quarItems.Fit();
+            quarHead.Toggle(quarRestore, b != null);
+            quarHead.Toggle(quarErase, b != null);
+            quarHead.Toggle(quarOne, false);
+        }
+
+        async void RestoreBatch()
+        {
+            var b = CurBatch();
+            if (b == null || !Dlg.Ask(this, "恢复「" + b.Label + "」？", (b.Entries.Count + b.Actions.Count) + " 项会放回原处；原位置已有同名内容的不覆盖。", "恢复", false)) return;
+            await DoRestore(b, null);
+        }
+
+        async void RestoreFiles()
+        {
+            var b = CurBatch();
+            var e = PickedEntries();
+            if (b != null && e.Count > 0) await DoRestore(b, e);
+        }
+
+        async Task DoRestore(QBatch b, List<string[]> only)
+        {
+            SetBusy(true, "正在恢复…");
+            var failed = await Task.Run(() => { try { return Quarantine.Restore(b, only == null, only); } catch (Exception ex) { return new List<string> { ex.Message }; } });
+            SetBusy(false, failed.Count == 0 ? (only == null ? "已恢复「" + b.Label + "」" + (b.Actions.Any(a => a[1] == "reg") ? "，其中的系统服务重启后生效" : "") : "已恢复 " + only.Count + " 个文件") : "");
+            if (failed.Count > 0) Dlg.Info(this, "有 " + failed.Count + " 项没有恢复", string.Join("\n", failed.Take(15)));
+            LoadQuar();
+        }
+
+        async void EraseBatch()
+        {
+            var b = CurBatch();
+            if (b == null || !Dlg.Ask(this, "永久抹除「" + b.Label + "」？", "共 " + Util.FormatSize(b.Size) + "。文件和注册信息的备份会一起删除，之后不能恢复。", "永久抹除", true)) return;
+            SetBusy(true, "正在删除…");
+            long freed = await Task.Run(() => Quarantine.Erase(b));
+            SetBusy(false, "已释放 " + Util.FormatSize(freed));
+            LoadQuar();
+            UpdateHome();
         }
     }
 }

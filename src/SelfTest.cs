@@ -34,6 +34,9 @@ namespace GeekCleaner
 
         static void Info(string s) { Line("       " + s); }
 
+        /// <summary>"a"：卸载与追踪；"b"：垃圾、空间、启动项、整理、隔离区；"junk"：只列出默认勾选的垃圾；null：全部。两半可以同时跑。</summary>
+        public static string Part;
+
         public static int Run(string reportPath)
         {
             log = new StringBuilder();
@@ -50,6 +53,13 @@ namespace GeekCleaner
 
         static void Body(string reportPath)
         {
+            if (Part == "junk")     // 只读：列出全部磁盘上会默认勾选的文件，供人工审查
+            {
+                foreach (var c in DiskScan.Run(Util.FixedDrives(), null, CancellationToken.None).Junk.Where(x => x.Level == 0))
+                    foreach (var i in c.Items) log.AppendLine(c.Name + "\t" + i.Size + "\t" + i.FsPath);
+                return;
+            }
+
             // ---- 1. 纯逻辑 ----
             Check(Util.ContainsPath(@"""C:\App\a.exe""", @"C:\App") && !Util.ContainsPath(@"C:\App2\a.exe", @"C:\App"), "ContainsPath 要求路径边界");
             Check(!Util.IsSafePath(@"C:\") && !Util.IsSafePath(@"C:\Windows") && !Util.IsSafePath(@"C:\Program Files") &&
@@ -103,6 +113,8 @@ namespace GeekCleaner
             Info("重要级别: " + string.Join("，", Enumerable.Range(0, 4).Select(i => Knowledge.LevelNames[i] + " " + apps.Count(a => a.Importance == i))));
             Check(apps.All(a => a.Function.Length > 0), "每个程序都有功能说明");
 
+            if (Part != "b")
+            {
             // ---- 4. 复现事故：伪造“樱姬”的卸载条目（注册表里的安装目录已不存在，卸载命令是 steam://） ----
             string steamExe = libs.Select(l => Path.Combine(l, "steam.exe")).FirstOrDefault(File.Exists) ?? @"E:\steam\steam.exe";
             var sakura = new AppEntry
@@ -164,22 +176,50 @@ namespace GeekCleaner
             Info("本机全部程序共追查到 " + hidden + " 个外部组件");
             Check(bad == 0, "追查结果里没有其他程序或 Windows 签名文件");
 
+            }
+            if (Part == "a") return;
+
+            // ---- 6a. 数据库文件夹里的 .log 是数据，不是日志（只动测试文件） ----
+            {
+                string root = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(reportPath)), "dbtest");
+                Directory.CreateDirectory(root);
+                foreach (string d in new[] { "leveldb", "ese", "bare", "logs" }) Directory.CreateDirectory(Path.Combine(root, d));
+                byte[] bin = new byte[5000], text = Encoding.UTF8.GetBytes(string.Concat(Enumerable.Repeat("2026-01-01 启动完成\r\n", 200)));
+                bin[0] = 7; bin[9] = 1;
+                Action<string, byte[]> put = delegate(string rel, byte[] data) { string p = Path.Combine(root, rel); File.WriteAllBytes(p, data); File.SetLastWriteTime(p, DateTime.Now.AddDays(-90)); };
+                put(@"leveldb\CURRENT", text); put(@"leveldb\MANIFEST-000001", bin); put(@"leveldb\000020.log", text);
+                put(@"ese\V01.chk", bin); put(@"ese\V01.log", bin); put(@"ese\V01tmp.tmp", bin);
+                put(@"bare\000003.log", bin); put(@"logs\app.log", text);
+                var found = DiskScan.Run(new List<string> { root }, null, CancellationToken.None).Junk.SelectMany(c => c.Items).Select(i => i.FsPath).Where(p => Util.IsUnder(p, root)).ToList();
+                Check(found.Any(p => p.EndsWith("app.log")), "普通旧日志能找到");
+                Check(found.Count == 1, "数据库文件夹里的 .log 和二进制 .log 不列为垃圾" + (found.Count > 1 ? "：" + string.Join("，", found) : ""));
+                Directory.Delete(root, true);
+                Check(!JunkScanner.ProgramData(@"E:\我的项目\dev\build.log", 0, false) && !JunkScanner.ProgramData(@"E:\我的项目\a.tmp", 0, true) && !JunkScanner.ProgramData(@"C:\Users\a\Documents\x.log", 2, false) &&
+                      JunkScanner.ProgramData(@"C:\Users\a\AppData\Roaming\App\x.log", 0, false) && !JunkScanner.ProgramData(@"C:\Users\a\AppData\Roaming\IDM\DwnlData\a\x.log", 0, false) && JunkScanner.ProgramData(@"D:\Temp\x.tmp", 0, true) && JunkScanner.ProgramData(@"D:\App\x.log", 1, false), "只有程序目录里的日志和临时文件算放心清理");
+            }
+
             // ---- 6. 垃圾甄别（D 盘，只读） ----
             string dDrive = Util.FixedDrives().FirstOrDefault(x => x.StartsWith("D", StringComparison.OrdinalIgnoreCase));
             if (dDrive != null)
             {
                 var sw = System.Diagnostics.Stopwatch.StartNew();
-                var cats = new JunkScanner().Scan(new List<string> { dDrive }, null, CancellationToken.None);
-                Info("D 盘垃圾扫描 " + sw.Elapsed.TotalSeconds.ToString("0.0") + " 秒: " + string.Join("，", cats.Select(c => c.Name + " " + c.Items.Count + " 项/" + Util.FormatSize(c.Total))));
+                var scan = DiskScan.Run(new List<string> { dDrive }, null, CancellationToken.None);
+                var cats = scan.Junk;
+                Info("D 盘扫描 " + sw.Elapsed.TotalSeconds.ToString("0.0") + " 秒: " + string.Join("，", cats.Select(c => c.Name + " " + c.Items.Count + " 项/" + Util.FormatSize(c.Total))));
                 var all = cats.SelectMany(c => c.Items).ToList();
-                Check(!all.Any(i => i.Risk >= 3 && i.Checked), "「自行判断」的项目默认都不勾选");
+                Check(!all.Any(i => i.Level > 0 && i.Checked), "只有「放心清理」默认勾选");
+                Check(all.GroupBy(i => i.FsPath, StringComparer.OrdinalIgnoreCase).All(g => g.Count() == 1), "同一个文件不会列在两个类别里");
+                Check(all.All(i => cats.First(c => c.Name == i.CatName).Level == i.Level), "同一类里的安全级别一致");
+                
                 Check(!all.Any(i => i.FsPath.IndexOf("\\.git\\", StringComparison.OrdinalIgnoreCase) >= 0), "不列出 .git 里的文件");
                 var big = all.Where(i => i.CatName.StartsWith("大文件")).ToList();
                 Check(!big.Any(i => Guard.SteamLibraries().Any(l => Util.IsUnder(i.FsPath, l))), "游戏库里的大文件不列为垃圾");
                 Check(all.All(i => i.Why.Length > 0), "每个垃圾项都有甄别依据");
 
                 // ---- 7. 空间分析 + 建议 ----
-                var st = DiskAnalyzer.Analyze(dDrive, null, CancellationToken.None);
+                var st = scan.Drives[0];
+                Info("D 盘 " + st.FileCount.ToString("N0") + " 个文件，读到 " + Util.FormatSize(st.Bytes) + "，磁盘已用 " + Util.FormatSize(st.Used));
+                Check(st.Tree.Size == st.Bytes && st.Area.Sum() - st.CatSize[FileCats.Unread] == st.Bytes && st.CatSize.Sum() - st.CatSize[FileCats.Unread] == st.Bytes, "文件夹、类型、归属三种统计的总和一致");
                 var sugg = Advisor.Build(DiskStats.Combine(new List<DiskStats> { st }), cats, apps);
                 Info("D 盘清理建议 " + sugg.Count + " 条：");
                 foreach (var s in sugg.Take(12)) Info("  [" + Advisor.LevelNames[s.Level] + "] " + s.Title + "  " + (s.Size > 0 ? Util.FormatSize(s.Size) : ""));
@@ -216,6 +256,49 @@ namespace GeekCleaner
             Check(tlist.Where(t => t.Group == "压缩包" || t.Group == "视频").All(t => Assoc.Candidates(t, apps).Count > 0), "压缩包和视频格式都列得出可选程序");
             Check(Assoc.NeedsSettings(tlist.First(t => t.Ext == "https")), "https 交给 Windows 设置");
             Check(!Assoc.NeedsSettings(tlist.First(t => t.Ext == ".7z")), ".7z 可以直接设置");
+
+            // ---- 7b. 整理、搬移、撤销、重复文件（只动测试文件） ----
+            string od = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(reportPath)), "orgtest"), cd = Path.Combine(Path.GetTempPath(), "geekcleaner-orgtest");
+            foreach (string x in new[] { od, cd }) { if (Directory.Exists(x)) Directory.Delete(x, true); Directory.CreateDirectory(x); }
+            try
+            {
+                File.WriteAllText(Path.Combine(od, "2026年3月发票.txt"), "a");
+                File.WriteAllText(Path.Combine(od, "abc.txt"), "合同编号 1。本合同由甲方和乙方签订。");
+                File.WriteAllText(Path.Combine(od, "photo.jpg"), "p");
+                File.WriteAllText(Path.Combine(od, "tool.exe"), "x");
+                File.WriteAllText(Path.Combine(od, "tool.lnk"), "x");
+                Directory.CreateDirectory(Path.Combine(od, "图片"));
+                File.WriteAllText(Path.Combine(od, "图片", "photo.jpg"), "另一张");
+                var p1 = Sorter.Plan(od, 1, CancellationToken.None);
+                Check(p1.Count == 3 && p1.Any(i => i.Group == "发票和账单") && p1.Any(i => i.From.EndsWith("abc.txt") && i.Group == "合同和协议"), "按内容归类：文件名和正文都能识别；程序、快捷方式、子文件夹不动");
+                var mr = Mover.Run(p1, "自测", null, CancellationToken.None);
+                Check(mr.Done == 3 && File.ReadAllText(Path.Combine(od, "图片", "photo.jpg")) == "另一张" && File.ReadAllText(Path.Combine(od, "图片", "photo (2).jpg")) == "p", "移动时不覆盖同名文件");
+                var lg = Mover.Logs().First(x => x.Label == "自测");
+                File.WriteAllText(Path.Combine(od, "abc.txt"), "新的");
+                Check(Mover.Undo(lg, null).Count == 1 && File.ReadAllText(Path.Combine(od, "abc.txt")) == "新的" && File.Exists(Path.Combine(od, "photo.jpg")), "撤销：放回原处；原位置有新文件时不覆盖");
+                File.Delete(Path.Combine(od, "abc.txt"));
+                Check(Mover.Undo(Mover.Logs().First(x => x.Label == "自测"), null).Count == 0 && !Mover.Logs().Any(x => x.Label == "自测") && !Directory.Exists(Path.Combine(od, "合同和协议")) && Directory.Exists(Path.Combine(od, "图片")), "剩下的可以再次撤销；新建的文件夹搬空后去掉");
+
+                var rnd = new byte[3 << 20];
+                new Random(5).NextBytes(rnd);
+                string f1 = Path.Combine(od, "a.bin"), f2 = Path.Combine(od, "a - 副本.bin"), f3 = Path.Combine(od, "b.bin");
+                File.WriteAllBytes(f1, rnd); File.WriteAllBytes(f2, rnd);
+                rnd[1 << 20] ^= 1;
+                File.WriteAllBytes(f3, rnd);
+                var fs = new[] { f1, f2, f3 }.Select(x => new FileStat { Path = x, Size = rnd.Length, Modified = File.GetLastWriteTime(x) }).ToList();
+                var dg = DupFinder.Find(fs, null, CancellationToken.None);
+                Check(dg.Count == 1 && !dg[0].Files.First(x => x.F.Path == f1).Checked && dg[0].Files.First(x => x.F.Path == f2).Checked, "重复文件：保留原件，勾选副本");
+                Check(Mover.Same(f1, f2) && !Mover.Same(f1, f3), "只差一个字节的文件，逐字节核对能发现");
+                string far = Path.Combine(cd, "sub", "a.bin");
+                var mv = Mover.Run(new List<MoveItem> { new MoveItem { From = f1, To = far, Size = rnd.Length } }, "自测", null, CancellationToken.None);
+                Check(mv.Done == 1 && !File.Exists(f1) && Mover.Same(far, f2) && Directory.GetFiles(Path.GetDirectoryName(far)).Length == 1, "跨磁盘搬移：内容一致，原文件删除，没有临时文件");
+                using (File.Open(f3, FileMode.Open, FileAccess.Read, FileShare.Read))
+                    mv = Mover.Run(new List<MoveItem> { new MoveItem { From = f3, To = Path.Combine(cd, "b.bin"), Size = rnd.Length } }, "自测占用", null, CancellationToken.None);
+                Check(mv.Done == 0 && File.Exists(f3) && !File.Exists(Path.Combine(cd, "b.bin")), "正在使用的文件不搬，也不留下副本");
+                Check(Mover.Undo(Mover.Logs().First(x => x.Label == "自测"), null).Count == 0 && File.Exists(f1), "跨磁盘搬移可以撤销");
+                Check(Sorter.Blocked(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles)) != null && (Sorter.Blocked(od) ?? "").Contains("代码项目"), "系统、程序文件夹和代码项目不能整理");
+            }
+            finally { foreach (string x in new[] { od, cd }) if (Directory.Exists(x)) Directory.Delete(x, true); }
 
             // ---- 8. 隔离区往返（只动测试文件） ----
             string baseDir = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(reportPath)), "qtest_" + DateTime.Now.ToString("HHmmss"));

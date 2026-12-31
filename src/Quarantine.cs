@@ -52,6 +52,7 @@ namespace GeekCleaner
             int seq;
             string metaBatch;
             readonly List<string[]> acts = new List<string[]>();
+            public string Name { get { return name; } }
             public long Moved;
             public int Count;
 

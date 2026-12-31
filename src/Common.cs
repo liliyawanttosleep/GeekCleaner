@@ -9,8 +9,8 @@ using System.Threading;
 [assembly: System.Reflection.AssemblyTitle("GeekCleaner")]
 [assembly: System.Reflection.AssemblyProduct("GeekCleaner")]
 [assembly: System.Reflection.AssemblyDescription("Windows uninstaller and disk cleaner")]
-[assembly: System.Reflection.AssemblyVersion("0.7.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("0.7.0.0")]
+[assembly: System.Reflection.AssemblyVersion("0.8.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("0.8.0.0")]
 
 namespace GeekCleaner
 {
@@ -35,6 +35,8 @@ namespace GeekCleaner
         static List<string> prot;
         static string winDir;
 
+        /// <summary>撤销记录、用户改过的程序用途。</summary>
+        public static string DataRoot { get { return Path.Combine(Path.GetDirectoryName(BackupRoot), "Data"); } }
         public static string BackupRoot
         {
             get { return Path.Combine(AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\'), "Backups"); }
@@ -170,24 +172,7 @@ namespace GeekCleaner
 
         public static long DirSize(string path, CancellationToken ct)
         {
-            long total = 0;
-            var stack = new Stack<string>();
-            stack.Push(path);
-            while (stack.Count > 0)
-            {
-                if (ct.IsCancellationRequested) break;
-                string d = stack.Pop();
-                try
-                {
-                    foreach (var fsi in new DirectoryInfo(d).EnumerateFileSystemInfos())
-                    {
-                        if ((fsi.Attributes & FileAttributes.ReparsePoint) != 0) continue;
-                        var fi = fsi as FileInfo;
-                        if (fi != null) total += fi.Length; else stack.Push(fsi.FullName);
-                    }
-                }
-                catch { }
-            }
+            long files, total = FastDir.Size(path, ct, out files);
             return total;
         }
 

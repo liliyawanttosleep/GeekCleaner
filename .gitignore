@@ -7,6 +7,9 @@ tools/out/
 # runtime data: registry backups made on the user's machine
 Backups/
 
+# undo records and the user's own app categories
+Data/
+
 # screenshots of a real machine (program names, paths) - never commit
 preview-*.png
 

@@ -13,7 +13,53 @@ namespace GeekCleaner
     /// </summary>
     static class Knowledge
     {
-        public static readonly string[] LevelNames = { "核心·勿删", "重要", "一般", "可清理" };
+        public static readonly string[] LevelNames = { "不要删", "常用", "一般", "长期不用" };
+
+        // ---------------- 用途：把细分类归成十类，供筛选；用户改过的优先 ----------------
+
+        public static readonly string[] Groups = { "办公学习", "聊天会议", "影音创作", "游戏", "上网下载", "开发", "工具", "安全", "系统和驱动", "其他" };
+        static readonly KeyValuePair<Regex, string>[] map = {
+            G("安全", "安全"), G("系统清理|磁盘工具|压缩|效率|桌面美化|输入法|辅助|AI 助手|金融|购物", "工具"), G("运行库|驱动|系统|硬件|打印", "系统和驱动"),
+            G("开发|数据库|终端|虚拟机", "开发"), G("游戏|模拟器", "游戏"), G("通讯|会议|社交", "聊天会议"), G("影音|视频|音频|录屏|图像|绘图|素材|动画", "影音创作"),
+            G("办公|PDF|笔记|文献|写作|排版|学习|翻译|统计", "办公学习"), G("浏览器|下载|网盘|云盘|代理|传输|远程", "上网下载")
+        };
+        static KeyValuePair<Regex, string> G(string re, string g) { return new KeyValuePair<Regex, string>(new Regex(re, RegexOptions.IgnoreCase), g); }
+
+        static Dictionary<string, string> own;
+        static string OwnFile { get { return Path.Combine(Util.DataRoot, "categories.txt"); } }
+        static string OwnKey(AppEntry a) { return (a.KeyName ?? a.PackageFullName ?? a.InstallLocation ?? "") + "|" + a.Name; }
+
+        static Dictionary<string, string> Own()
+        {
+            if (own != null) return own;
+            var d = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            try
+            {
+                if (File.Exists(OwnFile))
+                    foreach (string l in File.ReadAllLines(OwnFile, System.Text.Encoding.UTF8)) { string[] p = l.Split('\t'); if (p.Length == 2) d[p[0]] = p[1]; }
+            }
+            catch { }
+            return own = d;
+        }
+
+        public static string GroupOf(AppEntry a)
+        {
+            string g;
+            if (Own().TryGetValue(OwnKey(a), out g)) return g;
+            foreach (var m in map) if (m.Key.IsMatch(a.Category)) return m.Value;
+            return "其他";
+        }
+
+        public static void SetGroup(AppEntry a, string g)
+        {
+            Own()[OwnKey(a)] = g;
+            try
+            {
+                Directory.CreateDirectory(Util.DataRoot);
+                File.WriteAllText(OwnFile, string.Concat(own.Select(k => k.Key + "\t" + k.Value + "\r\n")), System.Text.Encoding.UTF8);
+            }
+            catch { }
+        }
 
         class Rule
         {
@@ -159,7 +205,7 @@ namespace GeekCleaner
             if (steamGame && !Regex.IsMatch(a.Name, "wallpaper engine", RegexOptions.IgnoreCase))
             {
                 a.Category = "游戏";
-                a.Function = "Steam 游戏" + (a.AppId != null ? "（AppID " + a.AppId + "）" : "") + "，由 Steam 管理，卸载请交给 Steam";
+                a.Function = "Steam 游戏";
             }
             else
             {
@@ -178,7 +224,7 @@ namespace GeekCleaner
                 else
                 {
                     a.Category = "其他";
-                    a.Function = a.Description.Length > 0 && !Same(a.Description, a.Name) ? a.Description : "未能识别具体用途（可右键「在网上搜索」）";
+                    a.Function = a.Description.Length > 0 && !Same(a.Description, a.Name) ? a.Description : "用途未知";
                 }
                 // 规则命中的是笼统描述时，补上程序自己的文件说明
                 if (hit != null && a.Description.Length > 0 && !Same(a.Description, a.Name) && a.Description.Length <= 40 &&

@@ -18,16 +18,16 @@ namespace GeekCleaner
         public static readonly Color Panel = Color.FromArgb(24, 27, 37);
         public static readonly Color PanelHi = Color.FromArgb(33, 37, 51);
         public static readonly Color Sel = Color.FromArgb(28, 46, 52);
-        public static readonly Color Border = Color.FromArgb(44, 49, 66);
+        public static readonly Color Border = Color.FromArgb(44, 49, 66), Edge = Color.FromArgb(78, 86, 110);
         public static readonly Color Text = Color.FromArgb(232, 236, 245);
-        public static readonly Color Sub = Color.FromArgb(138, 147, 170);
+        public static readonly Color Sub = Color.FromArgb(163, 171, 192);
         public static readonly Color Accent = Color.FromArgb(61, 245, 196);
         public static readonly Color Accent2 = Color.FromArgb(56, 189, 248);
         public static readonly Color Violet = Color.FromArgb(139, 124, 255);
         public static readonly Color Danger = Color.FromArgb(255, 107, 129);
         public static readonly Color Warn = Color.FromArgb(255, 190, 110);
 
-        public static Font Ui, UiBold, Small, Title, Big, Glyph, GlyphBig;
+        public static Font Brand, Ui, UiBold, Small, Title, Big, Glyph, GlyphBig;
         public static Icon AppIcon;
 
         [DllImport("dwmapi.dll")]
@@ -72,7 +72,8 @@ namespace GeekCleaner
             UiBold = new Font(f, 9f, FontStyle.Bold);
             Small = new Font(f, 8f);
             Title = new Font(f, 17f, FontStyle.Bold);
-            Big = new Font("Segoe UI", 24f, FontStyle.Bold);
+            Big = new Font("Microsoft YaHei UI", 24f, FontStyle.Bold);
+            Brand = new Font("Segoe UI", 11.5f, FontStyle.Bold);
             string gf = "Segoe Fluent Icons";
             using (var t = new Font(gf, 10f)) if (t.Name != gf) gf = "Segoe MDL2 Assets";
             Glyph = new Font(gf, 10.5f);
@@ -287,6 +288,23 @@ namespace GeekCleaner
 
         protected Color ParentBg { get { return Parent != null ? Parent.BackColor : Theme.Bg; } }
         protected override void OnEnabledChanged(EventArgs e) { base.OnEnabledChanged(e); Invalidate(); }
+
+        // ---- 键盘：Tab 可以停留，空格 / 回车等于点击 ----
+        bool focusable;
+        protected void Focusable() { focusable = true; TabStop = true; SetStyle(ControlStyles.Selectable, true); }
+        protected void Ring(Graphics g, float rad)
+        {
+            if (!focusable || !Focused || !KeyNavFilter.On) return;
+            using (var p = Theme.Round(new RectangleF(2, 2, Width - 5, Height - 5), rad - 1))
+            using (var pen = new Pen(Theme.Accent2, 2f)) g.DrawPath(pen, p);
+        }
+        protected override void OnGotFocus(EventArgs e) { base.OnGotFocus(e); if (focusable) Invalidate(); }
+        protected override void OnLostFocus(EventArgs e) { base.OnLostFocus(e); if (focusable) Invalidate(); }
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            base.OnKeyDown(e);
+            if (focusable && (e.KeyCode == Keys.Space || e.KeyCode == Keys.Enter)) { e.Handled = true; e.SuppressKeyPress = true; OnClick(EventArgs.Empty); }
+        }
     }
 
     /// <summary>圆角按钮。Kind: 0 普通, 1 主要(强调色), 2 危险, 3 仅图标</summary>
@@ -294,14 +312,18 @@ namespace GeekCleaner
     {
         public int Kind;
         public string Glyph;
+        public bool Small;
         bool hot, down;
 
         public Btn(string text, string glyph, int kind)
         {
             Text = text;
+            AccessibleRole = AccessibleRole.PushButton;
+            AccessibleName = text;
             Glyph = glyph;
             Kind = kind;
             Cursor = Cursors.Hand;
+            Focusable();
             int w = Theme.S(15) * 2;
             Font tf = kind == 1 ? Theme.UiBold : Theme.Ui;
             if (text.Length > 0) w += TextRenderer.MeasureText(text, tf, Size.Empty, TextFormatFlags.NoPadding).Width;
@@ -313,6 +335,17 @@ namespace GeekCleaner
         protected override void OnMouseLeave(EventArgs e) { hot = down = false; Invalidate(); base.OnMouseLeave(e); }
         protected override void OnMouseDown(MouseEventArgs e) { down = true; Invalidate(); base.OnMouseDown(e); }
         protected override void OnMouseUp(MouseEventArgs e) { down = false; Invalidate(); base.OnMouseUp(e); }
+
+        /// <summary>换文字并按新文字调整宽度。</summary>
+        public void Say(string text)
+        {
+            if (Text == text) return;
+            Text = text;
+            AccessibleName = text;
+            int w = Theme.S(30) + TextRenderer.MeasureText(text, Kind == 1 ? Theme.UiBold : Theme.Ui, Size.Empty, TextFormatFlags.NoPadding).Width + (Glyph != null ? Theme.S(23) : 0);
+            Width = w;
+            Invalidate();
+        }
 
         protected override void OnPaint(PaintEventArgs e)
         {
@@ -338,12 +371,13 @@ namespace GeekCleaner
             else
             {
                 if (Kind == 0 || hot) Theme.FillRound(g, down ? Theme.Border : hot ? Theme.PanelHi : Theme.Panel, r, rad);
-                if (Kind == 0) Theme.DrawRound(g, Theme.Border, r, rad);
+                if (Kind == 0) Theme.DrawRound(g, Theme.Edge, r, rad);
                 fg = Enabled ? Theme.Text : Theme.Sub;
             }
             Font tf = Kind == 1 ? Theme.UiBold : Theme.Ui;
             const TextFormatFlags fl = TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine;
-            int x = Text.Length == 0 ? (Width - Theme.S(18)) / 2 : Theme.S(15);
+            Ring(g, rad);
+            int x = Text.Length == 0 ? (Width - Theme.S(18)) / 2 : Theme.S(Small ? 14 : 15);
             if (Glyph != null)
             {
                 TextRenderer.DrawText(g, Glyph, Theme.Glyph, new Rectangle(x, 1, Theme.S(18), Height), fg, fl | TextFormatFlags.HorizontalCenter);
@@ -364,7 +398,9 @@ namespace GeekCleaner
         public Chip(string text)
         {
             Text = text;
+            AccessibleName = text;
             Cursor = Cursors.Hand;
+            Focusable();
             Size = new Size(TextRenderer.MeasureText(text, Theme.Ui, Size.Empty, TextFormatFlags.NoPadding).Width + Theme.S(28), Theme.S(28));
         }
 
@@ -394,7 +430,8 @@ namespace GeekCleaner
             RectangleF r = new RectangleF(0.5f, 0.5f, Width - 1, Height - 1);
             if (chk) Theme.FillRound(g, Color.FromArgb(38, Theme.Accent), r, Height / 2f);
             else if (hot) Theme.FillRound(g, Theme.Panel, r, Height / 2f);
-            Theme.DrawRound(g, chk ? Color.FromArgb(170, Theme.Accent) : Theme.Border, r, Height / 2f);
+            Theme.DrawRound(g, chk ? Color.FromArgb(170, Theme.Accent) : Theme.Edge, r, Height / 2f);
+            Ring(g, Height / 2f);
             TextRenderer.DrawText(g, Text, Theme.Ui, new Rectangle(0, 0, Width, Height - 1), chk ? Theme.Accent : Theme.Sub,
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
         }
@@ -433,7 +470,7 @@ namespace GeekCleaner
             g.SmoothingMode = SmoothingMode.AntiAlias;
             RectangleF r = new RectangleF(0.5f, 0.5f, Width - 1, Height - 1);
             Theme.FillRound(g, Theme.Panel, r, Theme.S(8));
-            Theme.DrawRound(g, Box.Focused ? Color.FromArgb(170, Theme.Accent) : Theme.Border, r, Theme.S(8));
+            Theme.DrawRound(g, Box.Focused ? Color.FromArgb(170, Theme.Accent) : Theme.Edge, r, Theme.S(8));
             TextRenderer.DrawText(g, "", Theme.Glyph, new Rectangle(Theme.S(10), 1, Theme.S(22), Height), Theme.Sub,
                 TextFormatFlags.VerticalCenter | TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPadding);
         }
@@ -461,7 +498,7 @@ namespace GeekCleaner
 
         protected override void OnPaint(PaintEventArgs e)
         {
-            e.Graphics.Clear(Theme.Border);
+            e.Graphics.Clear(Theme.Bg);
             if (!active) return;
             int w = (int)(Width * 0.3f), x = (int)(Width * pos);
             Rectangle r = new Rectangle(x, 0, Math.Max(1, w), Height);
@@ -469,48 +506,27 @@ namespace GeekCleaner
         }
     }
 
-    /// <summary>左侧导航栏：标志、页面切换、磁盘空间。</summary>
+    /// <summary>左侧导航栏。最后一项固定在底部。上下键切换。</summary>
     class Sidebar : Flat
     {
         public string[] Items = new string[0], Glyphs = new string[0];
         public event EventHandler SelectedChanged;
         int sel, hot = -1;
-        readonly List<string[]> drives = new List<string[]>();
-        readonly List<float> usage = new List<float>();
 
         public Sidebar()
         {
             BackColor = Theme.Side;
-            Width = Theme.S(216);
-            RefreshDrives();
+            Width = Theme.S(186);
+            AccessibleRole = AccessibleRole.PageTabList;
+            Focusable();
         }
 
-        public int Selected
-        {
-            get { return sel; }
-            set { sel = value; Invalidate(); }
-        }
-
-        public void RefreshDrives()
-        {
-            drives.Clear();
-            usage.Clear();
-            foreach (var d in DriveInfo.GetDrives())
-            {
-                try
-                {
-                    if (d.DriveType != DriveType.Fixed || !d.IsReady) continue;
-                    drives.Add(new[] { d.Name.TrimEnd('\\'), Util.FormatSize(d.AvailableFreeSpace) + " 可用", "共 " + Util.FormatSize(d.TotalSize) });
-                    usage.Add(1f - (float)d.AvailableFreeSpace / d.TotalSize);
-                }
-                catch { }
-            }
-            Invalidate();
-        }
+        public int Selected { get { return sel; } set { sel = value; AccessibleName = Items[sel]; Invalidate(); } }
 
         Rectangle ItemRect(int i)
         {
-            return new Rectangle(Theme.S(12), Theme.S(104) + i * Theme.S(48), Width - Theme.S(24), Theme.S(42));
+            int h = Theme.S(40), y = i == Items.Length - 1 ? Height - h - Theme.S(18) : Theme.S(84) + i * Theme.S(43);
+            return new Rectangle(Theme.S(12), y, Width - Theme.S(24), h);
         }
 
         int Hit(Point p)
@@ -519,25 +535,25 @@ namespace GeekCleaner
             return -1;
         }
 
+        void Go(int i)
+        {
+            if (i < 0 || i >= Items.Length || i == sel) return;
+            Selected = i;
+            if (SelectedChanged != null) SelectedChanged(this, EventArgs.Empty);
+        }
+
         protected override void OnMouseMove(MouseEventArgs e)
         {
             int h = Hit(e.Location);
             if (h != hot) { hot = h; Cursor = h >= 0 ? Cursors.Hand : Cursors.Default; Invalidate(); }
             base.OnMouseMove(e);
         }
-
         protected override void OnMouseLeave(EventArgs e) { hot = -1; Invalidate(); base.OnMouseLeave(e); }
-
-        protected override void OnMouseDown(MouseEventArgs e)
+        protected override void OnMouseDown(MouseEventArgs e) { Go(Hit(e.Location)); base.OnMouseDown(e); }
+        protected override bool IsInputKey(Keys k) { return k == Keys.Up || k == Keys.Down || base.IsInputKey(k); }
+        protected override void OnKeyDown(KeyEventArgs e)
         {
-            int h = Hit(e.Location);
-            if (h >= 0 && h != sel)
-            {
-                sel = h;
-                Invalidate();
-                if (SelectedChanged != null) SelectedChanged(this, EventArgs.Empty);
-            }
-            base.OnMouseDown(e);
+            if (e.KeyCode == Keys.Up) Go(sel - 1); else if (e.KeyCode == Keys.Down) Go(sel + 1); else base.OnKeyDown(e);
         }
 
         protected override void OnPaint(PaintEventArgs e)
@@ -546,43 +562,17 @@ namespace GeekCleaner
             g.Clear(Theme.Side);
             g.SmoothingMode = SmoothingMode.AntiAlias;
             const TextFormatFlags fl = TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine;
-
-            int ls = Theme.S(44);
-            Logo.Draw(g, Theme.S(18), Theme.S(24), ls);
-            TextRenderer.DrawText(g, "GeekCleaner", new Font("Segoe UI", 12.5f, FontStyle.Bold), new Rectangle(Theme.S(72), Theme.S(24), Width, Theme.S(26)), Theme.Text, fl);
-            TextRenderer.DrawText(g, "卸载 · 清理 · 不留痕迹", Theme.Small, new Rectangle(Theme.S(73), Theme.S(49), Width, Theme.S(18)), Theme.Sub, fl);
-
+            Logo.Draw(g, Theme.S(18), Theme.S(22), Theme.S(34));
+            TextRenderer.DrawText(g, "GeekCleaner", Theme.Brand, new Rectangle(Theme.S(62), Theme.S(22), Width, Theme.S(34)), Theme.Text, fl);
             for (int i = 0; i < Items.Length; i++)
             {
                 Rectangle r = ItemRect(i);
                 bool s = i == sel;
-                if (s || i == hot) Theme.FillRound(g, s ? Theme.PanelHi : Theme.Panel, r, Theme.S(9));
-                if (s) Theme.FillRound(g, Theme.Accent, new RectangleF(r.X, r.Y + Theme.S(11), Theme.S(3), r.Height - Theme.S(22)), Theme.S(2));
-                Color c = s ? Theme.Text : Theme.Sub;
-                TextRenderer.DrawText(g, Glyphs[i], Theme.GlyphBig, new Rectangle(r.X + Theme.S(14), r.Y + 1, Theme.S(24), r.Height), s ? Theme.Accent : Theme.Sub, fl | TextFormatFlags.HorizontalCenter);
-                TextRenderer.DrawText(g, Items[i], s ? Theme.UiBold : Theme.Ui, new Rectangle(r.X + Theme.S(48), r.Y, r.Width, r.Height - 1), c, fl);
+                if (s || i == hot) Theme.FillRound(g, s ? Theme.PanelHi : Theme.Panel, r, Theme.S(8));
+                if (s && Focused && KeyNavFilter.On) using (var p = Theme.Round(new RectangleF(r.X + 1, r.Y + 1, r.Width - 2, r.Height - 2), Theme.S(7))) using (var pen = new Pen(Theme.Accent2, 2f)) g.DrawPath(pen, p);
+                TextRenderer.DrawText(g, Glyphs[i], Theme.GlyphBig, new Rectangle(r.X + Theme.S(10), r.Y + 1, Theme.S(24), r.Height), s ? Theme.Accent : Theme.Sub, fl | TextFormatFlags.HorizontalCenter);
+                TextRenderer.DrawText(g, Items[i], s ? Theme.UiBold : Theme.Ui, new Rectangle(r.X + Theme.S(43), r.Y, r.Width, r.Height - 1), s ? Theme.Text : Theme.Sub, fl);
             }
-
-            // 磁盘空间
-            int rowH = Theme.S(46);
-            int y = Height - drives.Count * rowH - Theme.S(14);
-            TextRenderer.DrawText(g, "磁盘空间", Theme.Small, new Rectangle(Theme.S(22), y - Theme.S(26), Width, Theme.S(18)), Theme.Sub, fl);
-            for (int i = 0; i < drives.Count; i++)
-            {
-                int x = Theme.S(22), w = Width - Theme.S(44);
-                TextRenderer.DrawText(g, drives[i][0], Theme.UiBold, new Rectangle(x, y, w, Theme.S(18)), Theme.Text, fl);
-                TextRenderer.DrawText(g, drives[i][1], Theme.Small, new Rectangle(x, y, w, Theme.S(18)), Theme.Sub, fl | TextFormatFlags.Right);
-                RectangleF bar = new RectangleF(x, y + Theme.S(24), w, Theme.S(5));
-                Theme.FillRound(g, Theme.PanelHi, bar, bar.Height / 2);
-                float u = Math.Max(0.02f, Math.Min(1f, usage[i]));
-                RectangleF used = new RectangleF(bar.X, bar.Y, bar.Width * u, bar.Height);
-                using (var p = Theme.Round(used, bar.Height / 2))
-                using (var b = new LinearGradientBrush(new RectangleF(bar.X - 1, bar.Y, bar.Width + 2, bar.Height),
-                        u > 0.9f ? Theme.Warn : Theme.Accent2, u > 0.9f ? Theme.Danger : Theme.Accent, 0f))
-                    g.FillPath(b, p);
-                y += rowH;
-            }
-            using (var pen = new Pen(Theme.Border)) g.DrawLine(pen, Width - 1, 0, Width - 1, Height);
         }
     }
 
@@ -610,6 +600,8 @@ namespace GeekCleaner
         public int FillColumn = -1, SortColumn = -1;
         public bool SortAsc = true;
         public string EmptyText;
+        public Func<ListViewItem, string> SubGetter;      // 第一列的第二行小字（位置、说明）
+        public Func<ListViewItem, Color> SubColor;
         int hover = -1;
         bool fitting;
 
@@ -630,6 +622,9 @@ namespace GeekCleaner
         }
 
         protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); Theme.DarkScroll(this); }
+
+        /// <summary>行高（两行显示时用 S(46)）。</summary>
+        public void RowHeight(int h) { SmallImageList.ImageSize = new Size(1, h); }
 
         int Count { get { return VirtualMode ? VirtualListSize : Items.Count; } }
 
@@ -763,6 +758,15 @@ namespace GeekCleaner
             Rectangle tr = new Rectangle(x, r.Y, r.Right - x - Theme.S(8), r.Height - 1);
             if (tr.Width <= 0) return;
             string text = e.SubItem.Text;
+            string second = e.ColumnIndex == 0 && SubGetter != null ? SubGetter(e.Item) : null;
+            if (!string.IsNullOrEmpty(second))
+            {
+                const TextFormatFlags f2 = TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding;
+                int mid = r.Y + r.Height / 2;
+                TextRenderer.DrawText(g, text, Theme.Ui, new Rectangle(tr.X, mid - Theme.S(18), tr.Width, Theme.S(19)), Theme.Text, f2 | TextFormatFlags.EndEllipsis);
+                TextRenderer.DrawText(g, second, Theme.Small, new Rectangle(tr.X, mid + Theme.S(2), tr.Width, Theme.S(17)), SubColor != null ? SubColor(e.Item) : Theme.Sub, f2 | TextFormatFlags.PathEllipsis);
+                return;
+            }
             Color pill = PillColor != null ? PillColor(e.Item, e.ColumnIndex) : Color.Empty;
             if (!pill.IsEmpty && text.Length > 0)
             {

@@ -1,0 +1,316 @@
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+
+namespace GeekCleaner
+{
+    /// <summary>空间页：左边是类型和新旧分布（点一下就看对应的文件），右边逐级查看文件夹、大文件和建议。</summary>
+    partial class MainForm
+    {
+        readonly Panel pageDisk = new Panel();
+        PageHead diskHead;
+        Btn diskScan, diskUp;
+        readonly AnalysisView diskView = new AnalysisView();
+        readonly DarkList diskList = new DarkList();
+        readonly Label diskPath = new Label();
+        readonly List<Chip> diskModes = new List<Chip>();
+        SearchBox diskSearch;
+        DiskStats disk;
+        int diskMode;
+        FNode node;                                     // 正在看的文件夹；null 表示几个磁盘的根
+        List<FNode> diskFolders = new List<FNode>();
+        List<FileStat> diskFiles = new List<FileStat>();
+        List<Suggestion> suggestions = new List<Suggestion>();
+
+        void BuildDisk()
+        {
+            diskHead = new PageHead("空间", "");
+            diskScan = new Btn("重新检查", null, 0);
+            diskScan.Click += delegate { ToggleScan(); };
+            diskHead.Buttons(diskScan);
+
+            var bar = new Panel { Dock = DockStyle.Top, Height = S(42), BackColor = Theme.Bg, Width = S(900) };
+            int x = S(28);
+            DriveChipsInto(bar, ref x, S(2));
+
+            string[] modes = { "文件夹", "文件", "建议" };
+            x = S(28) + S(400) + S(24);
+            for (int i = 0; i < modes.Length; i++)
+            {
+                var c = new Chip(modes[i]) { Radio = true, Checked = i == 0, Tag = i, Location = new Point(x, S(2)) };
+                c.Changed += delegate(object o, EventArgs e) { SetDiskMode((int)((Chip)o).Tag); };
+                diskModes.Add(c);
+                bar.Controls.Add(c);
+                x += c.Width + S(6);
+            }
+            diskSearch = new SearchBox("搜索文件名");
+            diskSearch.SetBounds(bar.Width - S(210) - S(22), S(0), S(210), S(32));
+            diskSearch.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            diskSearch.Box.TextChanged += delegate
+            {
+                if (diskMode != 1 && diskSearch.Box.Text.Trim().Length > 0) SetDiskMode(1); else if (diskMode == 1) FillDisk();
+            };
+            bar.Controls.Add(diskSearch);
+
+            diskView.Dock = DockStyle.Left;
+            diskView.Width = S(400);
+            diskView.Picked += delegate { if (diskMode != 1) SetDiskMode(1); else FillDisk(); };
+
+            diskList.Dock = DockStyle.Fill;
+            diskList.VirtualMode = true;
+            diskList.MultiSelect = true;
+            diskList.RowHeight(S(46));
+            diskList.RetrieveVirtualItem += DiskItem;
+            diskList.SubGetter = DiskSub;
+            diskList.PillColor = (li, col) =>
+            {
+                var f = li.Tag as FileStat;
+                var s = li.Tag as Suggestion;
+                return f != null && col == 1 ? FileCats.Colors[f.Cat] : s != null && col == 1 ? LevelColors[s.Level] : Color.Empty;
+            };
+            diskList.DoubleClick += delegate { DiskOpen(); };
+            diskList.KeyDown += delegate(object o, KeyEventArgs e)
+            {
+                if (e.KeyCode == Keys.Enter) DiskOpen(); else if (e.KeyCode == Keys.Back) DiskUp();
+            };
+            diskList.ContextMenuStrip = PopMenu(() => !isBusy && diskList.SelectedIndices.Count > 0,
+                "打开所在位置", (Action)delegate { string p = DiskSelPaths().FirstOrDefault(); if (p != null) Reveal(p); },
+                "搬到其他磁盘…", (Action)delegate { MoveFiles(DiskSelFiles()); },
+                "放进隔离区", (Action)QuarantineDiskFiles);
+
+            var top = new Panel { Dock = DockStyle.Top, Height = S(36), BackColor = Theme.Bg, Width = S(500) };
+            diskUp = new Btn("上一级", null, 0) { Small = true, Height = S(28) };
+            diskUp.Click += delegate { DiskUp(); };
+            diskUp.Location = new Point(0, 0);
+            diskPath.SetBounds(0, S(4), top.Width, S(22));
+            diskPath.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            diskPath.ForeColor = Theme.Sub;
+            diskPath.AutoEllipsis = true;
+            diskPath.UseMnemonic = false;
+            top.Controls.Add(diskUp);
+            top.Controls.Add(diskPath);
+
+            var right = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Bg, Padding = new Padding(S(24), 0, 0, 0) };
+            right.Controls.Add(diskList);
+            right.Controls.Add(top);
+            var wrap = Wrap();
+            wrap.Controls.Add(right);
+            wrap.Controls.Add(diskView);
+            pageDisk.Controls.Add(wrap);
+            pageDisk.Controls.Add(bar);
+            pageDisk.Controls.Add(diskHead);
+            SetDiskMode(0);
+        }
+
+        void SetDiskMode(int m)
+        {
+            diskMode = m;
+            foreach (Chip c in diskModes) c.Checked = (int)c.Tag == m;
+            if (m != 1) { diskView.Current = -1; if (diskSearch.Box.Text.Length > 0) diskSearch.Box.Text = ""; }
+            diskList.SetCount(0);
+            diskList.FillColumn = -1;
+            diskList.Columns.Clear();
+            diskList.Columns.Add(m == 0 ? "文件夹" : m == 1 ? "文件（1 MB 以上）" : "建议", S(300));
+            if (m == 0) diskList.Columns.Add("占已用", S(76), HorizontalAlignment.Right);
+            else diskList.Columns.Add(m == 1 ? "类型" : "把握", S(92));
+            diskList.Columns.Add("大小", S(96), HorizontalAlignment.Right);
+            diskList.FillColumn = 0;
+            FillDisk();
+        }
+
+        void FillDisk()
+        {
+            int n = 0;
+            string path = "";
+            if (disk != null && diskMode == 0)
+            {
+                diskFolders = node != null ? node.Kids ?? new List<FNode>() : disk.Parts.Select(p => p.Tree).OrderByDescending(t => t.Size).ToList();
+                n = diskFolders.Count;
+                path = node == null ? "双击文件夹看里面" : node.Path;
+            }
+            else if (disk != null && diskMode == 1)
+            {
+                int z = diskView.Current;
+                string q = diskSearch.Box.Text.Trim();
+                IEnumerable<FileStat> v = disk.Files;
+                if (z >= 100) v = v.Where(f => f.Age == z - 100); else if (z >= 0) v = v.Where(f => f.Cat == z);
+                if (q.Length > 0) v = v.Where(f => f.Path.IndexOf(q, StringComparison.CurrentCultureIgnoreCase) >= 0);
+                diskFiles = v.ToList();
+                n = diskFiles.Count;
+                path = (z < 0 ? "全部类型" : AnalysisView.NameOf(z)) + "  ·  " + n.ToString("N0") + " 个，" + OverviewView.Short(diskFiles.Sum(f => f.Size)) + (z < 0 ? "。点左边的类型或时间可以筛选" : "");
+            }
+            else if (disk != null)
+            {
+                n = suggestions.Count;
+                path = "双击去处理";
+            }
+            bool up = diskMode == 0 && node != null;
+            diskUp.Visible = up;
+            diskPath.Left = up ? diskUp.Right + S(10) : 0;
+            diskPath.Text = path;
+            diskList.EmptyText = disk == null ? "" : diskMode == 0 ? "里面没有子文件夹" : diskMode == 1 ? "没有匹配的文件" : "没有需要处理的内容";
+            diskList.SetCount(n);
+            diskList.Fit();
+        }
+
+        static readonly Dictionary<string, string> FolderNotes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) {
+            { "Windows", "Windows 系统，不要手动删除" }, { "Program Files", "安装的程序，请用卸载" }, { "Program Files (x86)", "安装的程序（32 位），请用卸载" },
+            { "ProgramData", "程序共用的数据" }, { "Users", "每个账户的个人文件和程序数据" }, { "AppData", "程序的设置、缓存和数据" }, { "Local", "程序在本机的数据和缓存" }, { "Roaming", "程序的设置" }, { "LocalLow", "程序的低权限数据" },
+            { "$Recycle.Bin", "回收站" }, { "System Volume Information", "系统还原点" }, { "Recovery", "Windows 恢复文件" }, { "Windows.old", "旧的 Windows，可以在清理页删除" },
+            { "WinSxS", "Windows 组件，不要手动删除" }, { "Installer", "程序的安装和卸载信息，不要手动删除" }, { "System32", "Windows 核心文件，不要动" }, { "SoftwareDistribution", "Windows 更新的下载内容" },
+            { "steamapps", "Steam 游戏，请在 Steam 里卸载" }, { "SteamLibrary", "Steam 游戏库，请在 Steam 里管理" }, { "Downloads", "浏览器下载的文件" }, { "Documents", "文档" }, { "Desktop", "桌面" }, { "Pictures", "图片" }, { "Videos", "视频" }, { "Music", "音乐" },
+            { "node_modules", "代码项目的依赖包，可以重新下载" }, { ".git", "代码的历史记录，不要删除" }, { "WeChat Files", "微信的聊天文件" }, { "xwechat_files", "微信的聊天文件" }, { "Tencent Files", "QQ 的聊天文件" },
+            { "Temp", "临时文件" }, { "Cache", "缓存" }, { Quarantine.FolderName, "GeekCleaner 隔离区，7 天后自动删除" }
+        };
+
+        string DiskSub(ListViewItem li)
+        {
+            var f = li.Tag as FileStat;
+            if (f != null) return FolderOf(f.Path) + "  ·  " + f.Modified.ToString("yyyy-MM-dd");
+            var s = li.Tag as Suggestion;
+            if (s != null) return s.Detail;
+            var n = li.Tag as FNode;
+            if (n == null) return null;
+            string note;
+            if (n.Parent == null) note = "剩 " + OverviewView.Short(disk.Parts.First(p => p.Tree == n).Free);
+            else if (!FolderNotes.TryGetValue(n.Name, out note))
+            {
+                string path = n.Path;
+                var a = apps.FirstOrDefault(x => x.InstallLocation != null && !x.LocationGuessed && string.Equals(x.InstallLocation.TrimEnd('\\'), path, StringComparison.OrdinalIgnoreCase));
+                note = a == null ? null : a.Name;
+            }
+            return (note == null ? "" : note + "  ·  ") + n.Files.ToString("N0") + " 个文件";
+        }
+
+        void DiskItem(object sender, RetrieveVirtualItemEventArgs e)
+        {
+            int i = e.ItemIndex;
+            string[] c = { "", "", "" };
+            object tag = null;
+            if (disk != null && diskMode == 0 && i < diskFolders.Count)
+            {
+                var n = diskFolders[i];
+                c = new[] { n.Parent == null ? n.Name.TrimEnd('\\', ':') + " 盘" : n.Name, (100.0 * n.Size / Math.Max(1, disk.Used)).ToString("0.0") + "%", Util.FormatSize(n.Size) };
+                tag = n;
+            }
+            else if (disk != null && diskMode == 1 && i < diskFiles.Count)
+            {
+                var f = diskFiles[i];
+                c = new[] { NameOf(f.Path), FileCats.Names[f.Cat], Util.FormatSize(f.Size) };
+                tag = f;
+            }
+            else if (disk != null && diskMode == 2 && i < suggestions.Count)
+            {
+                var s = suggestions[i];
+                c = new[] { s.Title, Advisor.LevelNames[s.Level], s.Size > 0 ? Util.FormatSize(s.Size) : "" };
+                tag = s;
+            }
+            e.Item = new ListViewItem(c) { Tag = tag };
+        }
+
+        async void DiskOpen()
+        {
+            if (disk == null || diskList.SelectedIndices.Count == 0) return;
+            int i = diskList.SelectedIndices[0];
+            if (diskMode == 1 && i < diskFiles.Count) Reveal(diskFiles[i].Path);
+            else if (diskMode == 2 && i < suggestions.Count)
+            {
+                var s = suggestions[i];
+                if (s.Kind == 0) OpenJunk(((JunkCategory)s.Ref).Name);
+                else if (s.Kind == 1) SelectApp((AppEntry)s.Ref);
+                else if (s.Kind == 2) Reveal((string)s.Ref);
+                else Dlg.Info(this, s.Title, s.Detail);
+            }
+            else if (diskMode == 0 && i < diskFolders.Count)
+            {
+                var n = diskFolders[i];
+                if (n.Kids == null && n.Depth >= DiskScan.TreeDepth)
+                {
+                    diskPath.Text = "正在计算…";
+                    await Task.Run(() => { try { DiskScan.Expand(n, CancellationToken.None); } catch { } });
+                    if (diskMode != 0) return;
+                }
+                if (n.Kids == null || n.Kids.Count == 0) { Reveal(n.Path); FillDisk(); return; }
+                node = n;
+                FillDisk();
+                if (diskFolders.Count > 0) diskList.SelectedIndices.Add(0);
+            }
+        }
+
+        void DiskUp()
+        {
+            if (diskMode != 0 || node == null) return;
+            var from = node;
+            node = node.Parent;
+            if (node == null && disk.Parts.Count == 1) node = disk.Parts[0].Tree;
+            FillDisk();
+            int i = diskFolders.IndexOf(from);
+            if (i >= 0) { diskList.SelectedIndices.Add(i); diskList.EnsureVisible(i); }
+        }
+
+        List<FileStat> DiskSelFiles()
+        {
+            var l = new List<FileStat>();
+            if (diskMode == 1) foreach (int i in diskList.SelectedIndices) if (i < diskFiles.Count) l.Add(diskFiles[i]);
+            return l;
+        }
+
+        IEnumerable<string> DiskSelPaths()
+        {
+            foreach (int i in diskList.SelectedIndices)
+                if (diskMode == 0 && i < diskFolders.Count) yield return diskFolders[i].Path;
+                else if (diskMode == 1 && i < diskFiles.Count) yield return diskFiles[i].Path;
+                else if (diskMode == 2 && i < suggestions.Count && suggestions[i].Kind == 2) yield return (string)suggestions[i].Ref;
+        }
+
+        /// <summary>可以由用户直接搬走或隔离的文件：不在系统、程序、游戏和代码项目里。</summary>
+        static bool Personal(FileStat f) { return (f.Ctx == 0 || f.Ctx == 2) && (f.Area == DiskStats.AUser || f.Area == DiskStats.AOther) && f.Cat != FileCats.System && f.Cat != FileCats.Game; }
+
+        async void QuarantineDiskFiles()
+        {
+            var sel = DiskSelFiles();
+            var ok = sel.Where(Personal).ToList();
+            if (ok.Count == 0) { Dlg.Info(this, "不能这样删除", sel.Count == 0 ? "请在「文件」里选择具体的文件。" : "选中的文件属于系统、程序、游戏或代码项目。不需要的程序请到「应用」里卸载。"); return; }
+            string text = string.Join("\n", ok.Take(6).Select(f => "· " + NameOf(f.Path) + "　" + OverviewView.Short(f.Size)).ToArray()) + (ok.Count > 6 ? "\n· 还有 " + (ok.Count - 6) + " 个" : "") +
+                          (ok.Count < sel.Count ? "\n\n另有 " + (sel.Count - ok.Count) + " 个属于程序、游戏或代码项目，不会处理。" : "") + "\n\n" + Quarantine.RetainDays + " 天内可以恢复，之后自动删除并释放空间。";
+            if (!Dlg.Ask(this, "把 " + ok.Count + " 个文件放进隔离区？", text, "放进隔离区", true)) return;
+            SetBusy(true, "正在移动…");
+            var done = new List<KeyValuePair<string, long>>();
+            await Task.Run(delegate
+            {
+                var q = Quarantine.Begin("手动选择的文件");
+                foreach (var f in ok) if (File.Exists(f.Path) && q.Move(f.Path, f.Size)) done.Add(new KeyValuePair<string, long>(f.Path, f.Size));
+                if (done.Count > 0) q.Finish(null); else q.Discard();
+            });
+            SetBusy(false, "已放进隔离区 " + done.Count + " 个" + (done.Count < ok.Count ? "，" + (ok.Count - done.Count) + " 个正在使用，没有移动" : ""));
+            Forget(done);
+            ScanChanged();
+        }
+
+        void RebuildDisk()
+        {
+            disk = scan == null ? null : DiskStats.Combine(scan.Drives.Where(d => driveOn.Contains(d.Root)).ToList());
+            diskView.Stats = disk;
+            suggestions = disk == null ? new List<Suggestion>() : Advisor.Build(disk, scan.Junk, apps);
+            node = disk != null && disk.Parts.Count == 1 ? disk.Parts[0].Tree : null;
+            FillDisk();
+        }
+
+        void UpdateDiskHead()
+        {
+            if (scanning) { diskHead.Set("正在检查磁盘", scanPct > 0 ? scanPct + "%" : "", Checking); return; }
+            if (disk == null) { diskHead.Set("还没有检查磁盘", "", scanNote.Length > 0 ? scanNote : "点「检查」看清空间用在哪里。"); return; }
+            string name = disk.Parts.Count == 1 ? disk.Root.TrimEnd('\\', ':') + " 盘" : disk.Parts.Count + " 个磁盘";
+            var top = Enumerable.Range(0, FileCats.Count).Where(i => i != FileCats.Unread).OrderByDescending(i => disk.CatSize[i]).Take(2).ToList();
+            long old = disk.AgeSize[3] + disk.AgeSize[4];
+            diskHead.Set(name + "还剩", OverviewView.Short(disk.Free), "最占空间的是" + string.Join(" 和", top.Select(i => FileCats.Names[i] + " " + OverviewView.Short(disk.CatSize[i])).ToArray()) +
+                         (old > 0 ? "；一年以上没改动的有 " + OverviewView.Short(old) : "") + "。");
+            diskHead.AccentColor = disk.Free < disk.Total / 10 ? Theme.Warn : Theme.Accent;
+        }
+    }
+}

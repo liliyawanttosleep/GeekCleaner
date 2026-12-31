@@ -761,7 +761,7 @@ namespace GeekCleaner
                     else if (port > 0 && Sys.ListenerPid(port) == 0)
                     {
                         it.Detail = "指向本机 " + port + " 端口";
-                        it.Warn = "这个代理没有程序在运行，会导致浏览器上不了网；如果不是你自己的代理软件设的，请勾选";
+                        it.Warn = "这个代理没有程序在运行，会导致浏览器上不了网。不是你自己设的，就可以清掉";
                         it.Checked = false;
                         Add(it);
                     }
