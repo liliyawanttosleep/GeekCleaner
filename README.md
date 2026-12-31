@@ -4,22 +4,20 @@
 
 **English** | [简体中文](README.zh-CN.md)
 
-A Windows uninstaller and disk cleaner in the spirit of Geek Uninstaller: it lists every installed program, removes a program together with its registry entries and leftover files, finds junk files and ranks them by cleaning priority, shows what is taking up a disk, manages startup items, and sets the default program for common file formats.
+A Windows uninstaller and disk cleaner in the spirit of Geek Uninstaller: see what fills your drives, remove programs completely, clean junk and tidy up files.
 
 Single `.exe`, no installer, no dependencies beyond the .NET Framework 4.x that ships with Windows 10/11. The interface is in Simplified Chinese.
 
 ## Features
 
-- **Applications** — lists programs from the registry (64-bit, 32-bit, per-user), unregistered/portable program folders on all fixed drives, and Microsoft Store apps. Each program shows its **main function, developer, size, install date, last used date and importance level** (core / important / normal / removable); a detail card explains the reasoning and gives advice. Search, filter by type (including games and removable), sort by any column.
-- **Uninstall + leftover cleanup** — runs the program's own uninstaller, then scans the registry, services, firewall rules, scheduled tasks, app-data folders and shortcuts. Everything found is listed for review first.
-- **No collateral damage** — Steam and other game-platform libraries, system folders and folders holding other programs are protected and never treated as leftovers; when the install location is not trustworthy, nothing is matched by path; large folders start unticked and need confirmation.
-- **Quarantine** — removed files and folders are first moved to a quarantine on the same disk and can be restored with one click for 7 days (together with the registry backup), then purged automatically. Registry items are backed up to a `.reg` file before deletion.
-- **Force delete / batch mode** — scan and clean without a working uninstaller; select several programs with Ctrl/Shift.
-- **Junk cleanup** — judged by type, location, idle time and size: files inside programs, games and code projects are protected, every item states why it is listed, four priority levels with one-click selection.
-- **Disk analysis** — analyse several drives at once: donut chart by file type, folder sizes, file-age distribution, largest files, extension ranking, plus graded cleanup suggestions you can act on with a double-click.
-- **Startup** — everything that starts with Windows is pinned at the top (Run keys, Startup folders, scheduled tasks, Store apps) with its function, publisher and advice. Untick to disable (same mechanism as Task Manager, reversible); tick a program in the "other programs" group to add it to startup.
-- **Default apps** — 51 common formats (links, PDF, spreadsheets, documents, images, video, audio, archives, …): pick a format, see the programs that can open it, choose one, and it applies to the whole Windows account (e.g. archives → 7-Zip, so double-clicking an archive opens 7-Zip, which asks for the password of encrypted ones). Where Windows requires confirmation, the program's page in Windows Settings opens and one click finishes it; GeekCleaner never forges user choices or bypasses system protection.
-- **Updates** — hands off to `winget` for upgrading a program or listing all available upgrades.
+- **Overview** — what your PC is, what fills each drive, how much can safely be freed, and which settings matter, on one page. Drives are checked in the background at start.
+- **Thorough uninstall** — runs the program's own uninstaller, then traces hidden components, services, tasks, browser policies, proxy, hosts and registry entries, shows each with a reason, removes what you confirm, and scans again to prove it is gone.
+- **Cleaning** — three tiers: safe, take a look, your call. Only safe items are ticked by default.
+- **Space** — by type, by age, by folder; click through to the actual files.
+- **Organize files** — sort loose files by type, content or year; find duplicates; move old large files to another drive. You see the plan first, nothing is overwritten, everything can be undone.
+- **Startup and default apps** — reversible switches, and one place to choose which program opens which file.
+- **Quarantine** — removed files stay restorable for 7 days, as a batch or one by one.
+- **No collateral damage** — game libraries, system folders and other programs' folders are protected; an item that cannot be backed up is not deleted.
 
 ## Download
 
@@ -39,7 +37,7 @@ The program requests administrator rights on start (it needs them to read and de
 
 ## Safety
 
-This tool deletes files and registry keys. Files and folders are first moved to a quarantine (`X:\GeekCleaner.Quarantine\`) and can be restored from the app for 7 days; registry deletions are backed up under `Backups\`. Review every list before confirming.
+This tool deletes files and registry keys. Files and folders are first moved to a quarantine (`X:\GeekCleaner.Quarantine\`) and can be restored from the app for 7 days; registry entries and system changes are backed up with them. Review every list before confirming.
 
 Versions 0.5 and earlier have a serious bug: uninstalling a Steam game whose files were already gone could delete the entire Steam folder (with all games) as "leftovers". **Please upgrade to 0.6 or later**; see the [development log](docs/DEVLOG.en.md).
 

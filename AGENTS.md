@@ -13,7 +13,7 @@ Guidance for AI coding agents (and humans) picking up this project.
 ## Hard constraints
 
 - **C# 5 only.** The compiler is the one bundled with .NET Framework 4.x (`csc.exe` v4.0.30319). Not available: string interpolation (`$""`), `?.`, `nameof`, `out var`, expression-bodied members, auto-property initializers, pattern matching, tuples syntax, local functions, `catch when`. `async`/`await`, lambdas, LINQ and `Tuple.Create` are fine.
-- **No external packages.** Only assemblies in the default `csc.rsp` (System, System.Core, System.Drawing, System.Windows.Forms, …).
+- **No external packages.** Only assemblies in the default `csc.rsp` plus `System.IO.Compression.dll`.
 - **x64, WinForms, single exe.** UI is hand-built in code; there is no designer file.
 - **UI language is Simplified Chinese.** Source files are UTF-8; always compile with `/codepage:65001`.
 
@@ -31,6 +31,8 @@ This program deletes files and registry keys with administrator rights. Keep the
 - Never kill a process that lives in the Windows directory (shared `svchost`).
 - Files and folders are moved to the same-volume quarantine (`Quarantine.Session`, `X:\GeekCleaner.Quarantine\`, 7 days) instead of being deleted; locked items are moved at reboot (`Session.MovePieces`), never deleted directly. Junk cleaning quarantines risk ≥ 2 items and skips them if that fails.
 - Large (≥ 20 GB), name-mismatched (≥ 2 GB) and inferred-install-dir leftovers start unticked with a "please confirm" note.
+- **Organizer** (`Mover`): never overwrite, write the undo log before moving, delete a cross-drive source only after a byte-by-byte match. Duplicates are compared byte by byte right before quarantining and one copy always stays. `Sorter.Blocked` refuses system, program, game and code folders.
+- **Safe-tier junk** is deleted permanently, so it must stay narrow: `JunkScanner.IsDbDir` / `LooksText` / `ProgramData` keep database files and the user's own project logs out of it. After touching junk rules, run `--selftest <report> junk` and read the list.
 - Junk items whose importance cannot be judged (`Risk == 3`, e.g. large files) are capped at the lowest priority level and are never selected by the one-click buttons.
 - The force-delete helpers in `Force.cs` (take-ownership, ACL reset, process/service kill, reboot-delete) only ever run on paths the user ticked in a confirmation list.
 - **Startup items** (`StartupManager`): disabling never deletes the original entry; it writes `StartupApproved` (Run keys, Startup folders), `schtasks /DISABLE` (tasks) or `State = 1` (Store tasks). Only items added by GeekCleaner (`HKCU\Software\GeekCleaner\AddedStartup`) are removed on untick. Policy-locked Store tasks (State 3/4) are not touched. Deleting an invalid item backs it up first.
@@ -48,10 +50,9 @@ tools\dev-build.bat
 
 That produces `tools\out\GeekCleaner-dev.exe` (same source, `tools\test.manifest`). Then:
 
-- `tools\out\GeekCleaner-dev.exe --selftest tools\out\selftest.txt` — logic checks, launcher-root protection, a replay of the 2026-12-05 incident, a real (read-only) program and Steam scan, a D: junk scan and a quarantine round trip on files it creates in `tools\out`. Exit code 0 = all pass.
-- `tools\out\GeekCleaner-dev.exe --shot tools\out` — loads the app list, runs a junk scan and a disk analysis on drive D (read-only), saves `apps.png`, `junk.png`, `disk.png`, `disk-folders.png`, and exits. Uses `PrintWindow`, so it works with the display off. From PowerShell use `Start-Process ... -Wait` (running it via `cmd /c start /wait` from git-bash has produced no images). `tools\dev-shots.bat` does build + shot.
+- `tools\out\GeekCleaner-dev.exe --selftest tools\out\selftest.txt` — logic checks, launcher-root protection, a replay of the 2026-12-05 incident, a real (read-only) program and Steam scan, a D: junk scan and a quarantine round trip on files it creates in `tools\out`. Exit code 0 = all pass. Add `a` or `b` as a third argument to run one half; run both halves at the same time (about 45 s instead of 3 min).
+- `tools\out\GeekCleaner-dev.exe --shot tools\out` — loads the app list, checks all drives (read-only), saves one image per page and exits. Uses `PrintWindow`, so it works with the display off. From PowerShell use `Start-Process ... -Wait` (running it via `cmd /c start /wait` from git-bash has produced no images). `tools\dev-shots.bat` does build + shot.
 
-- `--shot` also saves `startup.png` and `assoc.png` (the 压缩包 group selected).
 - `tools\out\GeekCleaner-dev.exe --assoctest tools\out\assoctest.txt [dialog]` — **writes to the registry** (test extension `.gcassoctest`, ProgIds `GeekCleanerTest.*`, Run value `GeekCleanerSelfTest`; all removed at the end). **Run it outside the Claude desktop app**: the app is MSIX, so `HKCU` writes from a session are redirected to a private hive and Windows never sees them. Use a one-off scheduled task, e.g. register `GeekCleanerAssocTest` (Interactive, Limited) with that command line, start it, wait for the report, unregister it. With `dialog` it opens the Settings page for the test handler and waits up to 3 minutes for someone to pick it.
 - Source edits: the Bash tool turns `\\` into `\` inside heredocs, which has corrupted regex `\b` into backspace characters before. Edit C# with the Edit tool, or have Python write backslashes via `chr(92)`; afterwards check that `grep -P '[\x00-\x08]' src/*.cs` finds nothing.
 
@@ -71,14 +72,19 @@ Both outputs contain the machine's real program names and paths: **never commit 
 | `src/Leftovers.cs` | `LeftoverScanner` — registry walk, services, firewall, tasks, components, system changes, files; guard checks |
 | `src/Remove.cs` | `Remover` — back up, stop, remove, re-check after reboot |
 | `src/Junk.cs` | `JunkScanner` — categories, location-aware full-drive walk, scoring with reasons, cleaning |
-| `src/Analyze.cs` | `DiskAnalyzer` (read-only stats, `DiskStats.Combine` for several disks), `Advisor` (cleanup suggestions), `AnalysisView` (donut) |
+| `src/Scan.cs` | `FastDir` (batched directory reads), `FileIds` (hard links), `DiskStats`, `DiskScan` — one read-only pass for space and junk |
+| `src/Analyze.cs` | `FileCats`, `Advisor` (suggestions), `AnalysisView` (clickable donut) |
 | `src/Theme.cs` | colours, fonts, `Logo` (vector icon), custom controls (`Btn`, `Chip`, `SearchBox`, `Sidebar`, `DarkList`, …) |
-| `src/Panels.cs` | `AppDetail` (detail card on the apps page), `QuarantineForm` |
-| `src/MainForm.cs` | apps, junk and disk pages and the UI shell; `Program.Main`; `--shot`, `--selftest`, `--assoctest` |
+| `src/Ui.cs` | `PageHead`, `Dlg` (dark dialogs), `Canvas`, `KeyNavFilter` |
+| `src/Panels.cs` | `AppDetail` (detail card on the apps page), partial `MainForm`: quarantine page |
+| `src/MainForm.cs` | UI shell, apps page, uninstall flow, result page; `Program.Main`; `--shot`, `--selftest`, `--assoctest` (dev build only) |
+| `src/Overview.cs` | `PcInfo`, `OverviewView`, partial `MainForm`: home page and the shared drive check |
+| `src/PageJunk.cs`, `src/PageDisk.cs` | partial `MainForm`: 清理 and 空间 pages |
+| `src/Organize.cs` | `Mover` (move + undo), `Sorter`, `DupFinder`, partial `MainForm`: 整理文件 page |
 | `src/Pages2.cs` | partial `MainForm`: the 开机启动 and 默认应用 pages |
 | `src/Startup.cs` | `StartupItem`, `StartupManager` — scan Run keys / Startup folders / tasks / Store tasks, enable/disable, add, remove, delete invalid |
 | `src/Assoc.cs` | `FileType`, `Handler`, `RegApp`, `Assoc` — format catalog, current handler, candidate programs, ProgId and Capabilities registration, verification, Settings URI, change log |
-| `src/LeftoverForm.cs` | confirmation dialog for leftovers |
+| `src/LeftoverForm.cs` | confirmation dialog for leftovers, `ClearResult`, `ResultView` |
 | `src/SelfTest.cs` | `--selftest` (read-only) and `--assoctest` (writes test registry values; run outside the Claude app) |
 | `tools/IconGen.cs` | renders `Logo` into a multi-size `.ico` |
 | `tools/dev-build.bat` | non-elevated test build |

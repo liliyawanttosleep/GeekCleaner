@@ -2,7 +2,7 @@
 
 [中文版](DEVLOG.zh-CN.md) · Keep both files in sync: every change gets the same entry in each.
 
-Last updated: 2026-12-05 · Version: 0.7
+Last updated: 2026-12-31 · Version: 0.8
 
 ---
 
@@ -12,18 +12,21 @@ A Windows desktop tool, modelled on Geek Uninstaller, that (a) lists all install
 
 ## 2. Current features
 
+### Overview page (0.8, `Overview.cs`)
+- The first page. Once the program list is read, **all drives are checked automatically in the background** (read-only, percentage in the header, nothing else is blocked).
+- One headline: how much can safely be freed. One segmented bar per drive: Windows / apps and games / personal files / safe to clean / other.
+- "还能腾出更多": suspicious programs, long-unused programs, old videos that could move, junk categories that need a look, duplicates; each button opens the right page.
+- "这台电脑": system, CPU, memory, GPU, disk type and health. "设置": app count, startup, default browser, proxy, download folder, Storage Sense, power, antivirus; read-only, the button opens the page here or in Windows Settings.
+- Suspicious: IFEO hijacks, injection, WMI autostart, whatever listens on the system proxy port. Files with no known owner are listed as files (Windows' own and validly signed ones are not reported).
+
 ### Applications page
-- Sources: uninstall registry keys (HKLM 64-bit, HKLM `WOW6432Node`, HKCU), unregistered program folders (Program Files, `%LocalAppData%\Programs`, drive roots, `Games`, `SteamLibrary\steamapps\common`, … on every fixed drive), and Store apps via `Get-AppxPackage`.
-- Vendor folders with no top-level exe (e.g. `Tencent`, `EA`) are expanded into their sub-programs.
-- **Columns: name, main function, developer, size, install date, last used, importance.** Click a header to sort.
-- **Detail card** at the bottom for the selected program: main function, developer / version / type, size / install date / last used, install location with its source ("from the Steam app manifest", "inferred from the uninstaller location"), importance with its reason, and advice.
-- **Function and importance** (`src/Knowledge.cs`): about 100 rules matched on name / publisher / main exe give a category (e.g. graphics driver, dev tool, game platform) and a one-line description; otherwise the exe's file description is used. Four importance levels: **core, do not remove** (drivers, runtimes, system components, a game platform that hosts games), **important** (used in the last 30 days, or a commonly needed kind such as browsers, office, dev tools), **normal**, **removable** (large and unused for a long time).
-- **Details are filled in the background**: exe description, company and version (`FileVersionInfo`); last used = newer of UserAssist and Prefetch (`C:\Windows\Prefetch`, admin only); Steam games' size, install time and last played come from `appmanifest_<id>.acf`.
-- Search (name, function, developer); filter chips: all / desktop / portable / Store / games / removable.
-- Multi-select (Ctrl/Shift) for batch uninstall or force delete; the confirmation warns separately about core programs and Steam games.
-- Uninstall flow: run the program's uninstaller (MSI via `msiexec /x`) → wait for the user to confirm it finished → scan leftovers → show the list → process what the user leaves ticked.
-- Store apps are removed with `Remove-AppxPackage`. Other actions: modify/repair, open install folder, jump to the registry key, remove only the list entry, web search, `winget` update.
-- **Quarantine** button: browse, restore or permanently delete items moved away earlier.
+- Sources: uninstall registry keys (HKLM 64-bit, HKLM `WOW6432Node`, HKCU), unregistered program folders (Program Files, `%LocalAppData%\Programs`, drive roots, `Games`, `SteamLibrary\steamapps\common`, … on every fixed drive), and Store apps via `Get-AppxPackage`. Vendor folders with no top-level exe are expanded into their sub-programs.
+- Columns: name (function on the second line), purpose, size, last used, advice. Company, version, install date and location are in the detail card of the selected program.
+- **Purpose** (`Knowledge.Groups`): about 60 fine categories mapped to ten groups, filterable; right-click "改用途为" overrides it, stored in `Data\categories.txt`; the user's choice wins.
+- Function and advice (`src/Knowledge.cs`): about 100 rules; four levels: do not remove / in use / normal / long unused.
+- Details are filled in the background: exe description, company, version; last used = newer of UserAssist and Prefetch (admin only); Steam games from `appmanifest_<id>.acf`.
+- **Uninstall flow**: confirm once → run the program's uninstaller → detect that it finished (its registry entry is gone; otherwise choose stop / force / continue) → leftover list → remove → rescan → **result page** (clean, or N left and why; four group counts; items that need a decision; restore all; erase now).
+- Store apps use `Remove-AppxPackage`. "更多" and the context menu: force delete, update (`winget`), modify or repair, open location, remove only the list entry, web search.
 
 ### Leftover scan (`LeftoverScanner`) and deletion safety (rewritten in 0.6)
 - Search terms: cleaned display name, install folder name, uninstall key name (not `Steam App 123` or GUIDs); publisher handled separately; a blacklist of generic words.
@@ -46,25 +49,36 @@ A Windows desktop tool, modelled on Geek Uninstaller, that (a) lists all install
 - Services hosted by system processes such as `svchost` are disabled, not killed; they go away after a reboot.
 - Before removing a game platform the games it manages are listed and confirmed separately. Folders with personal data (notes, saves, documents) start unticked.
 
-### Junk page
-- Targeted categories (system drive): temp files, Windows Update cache, Delivery Optimization, error reports and dumps, thumbnail cache, browser caches, **GPU shader caches**, Windows logs, dev-tool caches, old installers in Downloads, old Windows installation, Recycle Bin.
-- Full-drive walk finds temp files, crash dumps, partial downloads, old logs, `.bak`/`.old`, files ≥ 1 GB.
-- **Location-aware**: normal / program or game folder / personal folders (Documents, Desktop, Pictures, …) / code repository (a directory with `.git`). Large files and logs inside program and game folders are not listed; `.log`/`.bak` inside repositories are reference only; `node_modules`, `.venv`, `site-packages` and the quarantine are skipped; virtual disk images are always "your call".
-- **Every item has a "reason" column** explaining why it is listed (e.g. "old log, not modified for 193 days", "large file, 13 days unmodified, inside a code project").
-- Scoring and the four levels as in 0.4 (importance 50 + idle 30 + size 20; risk 3 capped at "your call", risk 2 at "can clean"). One-click buttons never tick "your call".
-- Cleaning: risk 0–1 caches are deleted; risk ≥ 2 items (backups, old installers, large files, …) go to quarantine and can be restored for 7 days, and **are skipped, never deleted, if they cannot be quarantined** (0.8); the Recycle Bin starts unticked (0.8); `Windows.old` is the exception (too large; deleted directly, stated in the confirmation).
+### Clean page (`Junk.cs`, `PageJunk.cs`)
+- Three tiers: **safe** (ticked by default: temp files, update cache, crash records, browser caches, old logs, …), **take a look** (Recycle Bin, old installers, backups, GPU cache, old Windows, …), **your call** (large files, possibly useful backups; never ticked by one-click buttons). Only "safe" is ticked by default.
+- **A `.log` file is not always a log**: folders with `CURRENT`, `MANIFEST-*`, `.ldb`, `.chk` and similar markers are databases (LevelDB, ESE) and are skipped whole; `.log` files with NUL bytes at the start are not listed either. Logs and temp files count as "safe" only inside program folders, AppData, ProgramData and Windows (temp files also in Temp / Tmp folders); anywhere else they go to "散落的临时文件", unticked and quarantined.
+- Categories on the left, every file on the right (name, location, idle time, size) with search, per-file ticks and drive filters.
+- Location-aware rules for program and game folders, personal folders and code projects; skips `node_modules`, `.venv`, the quarantine and AI assistants' conversation folders (`.claude`, `.codex`, `.gemini`); virtual disks are always "your call".
+- Risk 0–1 caches are deleted permanently; risk ≥ 2 goes to quarantine and is skipped if that fails; `Windows.old` is the exception (stated in the confirmation). After cleaning, the numbers on all pages are adjusted at once without a new check.
 
-### Disk analysis page
-- **Several disks can be selected** and are analysed together; results are merged (donut centre shows "N disks").
-- Donut by file category, summary cards, file-age distribution; right-hand list has four modes: **cleanup suggestions**, folders (two levels), largest files, file types.
-- **Suggestions after analysis** (`Advisor.Build`) in four safety levels: safe / recommended / confirm first / reference only. Sources: the junk categories found by a junk scan of the same disks, large long-unused "removable" programs, old installers (≥ 90 days) and old archives (≥ 1 year, ≥ 500 MB) outside program areas, low free space, the hibernation file. Double-clicking a suggestion acts on it (ticks the category on the junk page, selects the program on the apps page, or reveals the file); "go clean" ticks the safe and recommended levels.
+### Space page (`PageDisk.cs`)
+- Left: share by type and by age; **clicking one lists its files**. Right: folders (drill down and back, short notes for well-known system folders) / files (≥ 1 MB, searchable) / suggestions.
+- Context menu: open location, move to another drive, put into quarantine (personal files only).
+
+### Drive check (`Scan.cs`, rewritten in 0.8)
+- One walk does both space statistics and junk detection; directories are read in batches with `GetFileInformationByHandleEx` on several threads, without opening files.
+- **Counts real disk usage**: sparse, compressed and cloud-only files by allocated size; hard links are de-duplicated by NTFS file id and counted once.
+
+### Organize page (0.8, `Organize.cs`)
+- **Sort**: only loose files directly inside the chosen folder (Desktop, Downloads, Documents or any); by type / content / year / home folder. Content = file name plus the start of the text (txt, md, docx, pptx, xlsx; PDFs by name only), read locally. Single programs, shortcuts and subfolders are left alone; system, program, game-library and code-project folders are refused.
+- **Duplicates**: personal files ≥ 1 MB; size plus head/middle/tail samples give "possible duplicates", which are compared byte by byte before anything is done; at least one copy per group stays, the rest go to quarantine; hard links are skipped.
+- **Move to another drive**: large personal files on the system drive untouched for half a year; copy → byte-by-byte check → delete the original; free space is checked first.
+- Every move shows "from → to" first, never overwrites, is logged in `Data\moves\` and can be undone with "撤销".
+
+### Quarantine page (0.8)
+- Batches on the left, their files on the right; restore a batch, restore only selected files, or erase permanently.
 
 ### Startup page (0.7)
 - Sources: the `Run` keys of `HKCU`, `HKLM` and `HKLM WOW6432Node`; the current-user and all-users Startup folders (`.lnk` targets resolved); scheduled tasks with a logon or boot trigger (XML under `System32\Tasks`, `Microsoft` folder excluded); Store app startup tasks (`AppModel\SystemAppData\<family>\<task>\State`).
-- **Startup items are pinned at the top**: the first group "开机启动项" lists every item (running ones first, disabled ones after); the second group "其他程序" lists the other desktop programs on the machine, and **ticking one adds it to startup** (an `HKCU\...\Run` value, recorded in `HKCU\Software\GeekCleaner\AddedStartup`); unticking removes it again.
-- Columns: name, state, main function, publisher, source, advice. Function and publisher come from the apps-page rule table or the exe's version info. Drivers, security, input and sync components are marked "keep" and disabling them asks for confirmation.
+- Registered items come first (invalid ones on top, then the running ones), other programs after them; **ticking one adds it to startup** (an `HKCU\...\Run` value, recorded in `HKCU\Software\GeekCleaner\AddedStartup`). A toggled row stays where it is.
+- Columns: program (function on the second line), state, how it starts, advice. Function and publisher come from the apps-page rule table or the exe's version info. Drivers, security, input and sync components are marked "keep" and disabling them asks for confirmation.
 - **Enable/disable uses the same mechanism as Task Manager**: `Run` keys and Startup folders get a `StartupApproved` binary value (first byte 02 enabled, 03 disabled, plus a timestamp), leaving the original entry untouched so it can be ticked back; scheduled tasks use `schtasks /Change /ENABLE|/DISABLE`; Store tasks change `State` (2 enabled, 1 disabled by user; 3 and 4 are policy-locked and left alone).
-- Items whose target no longer exists are marked "invalid"; "删除失效项" exports the registry value to `Backups\*.reg` and moves `.lnk` files to quarantine before removing them.
+- Items whose target no longer exists are marked "invalid"; "删除失效项" exports the registry value to `Backups\*.reg` and moves `.lnk` files to quarantine before removing them; invalid scheduled tasks are backed up and deleted (0.8).
 - `ExeOf` looks through `rundll32`, `cmd /c`, `explorer`, `wscript` and similar hosts to find the program actually started.
 
 ### Default apps page (0.7)
@@ -79,7 +93,8 @@ A Windows desktop tool, modelled on Geek Uninstaller, that (a) lists all install
 - Example: select the archive group and 7-Zip → .zip / .7z / .rar etc. open in 7-Zip on double-click; for encrypted archives 7-Zip shows its own password prompt (7-Zip's behaviour).
 
 ### Shell
-- Dark theme, sidebar with free-space bars, busy indicator, cancellable long operations.
+- One key conclusion and one main button per page, the rest under "更多". Dark dialogs (`Dlg`) replace system message boxes; buttons name the action.
+- Keyboard: Tab and arrows (focus ring only while using the keyboard), Ctrl+1…8 pages, Ctrl+F search, F5 refresh, Esc cancel or back, Delete uninstall.
 - Icon generated from vector code (`Logo.Draw`). Manifest: `requireAdministrator`, DPI-aware, long paths.
 
 ## 3. Architecture
@@ -104,6 +119,10 @@ Keep this section honest when you update it.
 - Screenshot mode adds `startup.png` and `assoc.png`; layouts checked.
 
 
+- **0.8 UI, organizer and drive check (2026-12-31)**: both halves of `--selftest`, 81 checks, all pass, including the new ones for sorting, no overwrite, undo, cross-drive moves, files in use and byte-by-byte duplicate checks (test files only). On the simulated PC: uninstall → list → removal → result page → restore, cleaning 7.9 GB, sorting 22 desktop files and quarantining duplicates, with no write outside the sandbox.
+- **Audit of the "safe" list on the real machine** (read-only, `--selftest <report> junk`): before 0.8 was finalised, hundreds of browser and app database `.log` files turned out to be treated as old logs, and logs in the user's own projects were ticked by default. Both are fixed and covered by the self-test; 248 items are now ticked by default (test folder excluded), reviewed group by group.
+- **PC details on the overview page** match Windows queries: system, CPU, memory, GPU, disks, browser, proxy, download folder.
+- **Drive check compared with Windows** (dev machine, not elevated): D 378 / 381 GB, E 700 / 702 GB, F 716 / 716 GB (counted / used); C 251 / 293 GB, the difference being what cannot be read without admin rights, shown as "系统保留". About 3 million files: roughly 59 s on an idle machine, 92 s on a very busy one.
 - **0.8 thorough removal (2026-12-31)**: in an isolated simulated PC (writes denied by default, private registry hive) with a harmless fake rogue: two processes restarting each other, 3 services (including an `svchost` DLL and a driver), 2 tasks, a CLSID, a context menu, a Task Manager hijack, browser policies, a shortcut URL, a proxy, hosts. The default selection removes 23 / 24 items (the proxy cannot be attributed); with everything ticked the rescan finds 0; restore brings back 24 / 24. Backup failure, cancel before start, cancel midway, running the program's own uninstaller first, and permanent erase behave as designed; 29 important files and the same company's legitimate program are unchanged.
 - Read-only tracing of 126 real programs on the development PC: no component wrongly attributed, 6 "possibly related", all unticked. `--selftest`: ALL PASS. One leftover scan went from 104 s to about 17 s (desktop two levels deep, bulk registry reads, parallel large branches).
 
@@ -112,7 +131,7 @@ Keep this section honest when you update it.
 - Any real uninstall, leftover deletion or registry deletion, and quarantine/restore on real leftovers (quarantine logic only ran on test folders).
 - The elevated exe itself (same source as the tested build), so **Prefetch reading is unverified** (0 records when not elevated).
 - Actual junk cleaning and quarantining; restoring the registry with `reg import`.
-- Disk analysis with several disks selected: the code path (`DiskStats.Combine`) compiles, but screenshots and the self-test only used D:.
+- Sorting, moving to another drive, duplicate handling and single-file restore on real files.
 - The 0.5 force-delete logic is still unverified on real stubborn targets.
 - No real format (.zip, .mp4, …) was changed; the 7-Zip password prompt for encrypted archives is 7-Zip's own behaviour and was not tested.
 - Startup changes that need admin rights (`HKLM`, all-users Startup folder, scheduled tasks) were not executed; only `HKCU` test values were.
@@ -126,7 +145,8 @@ Keep this section honest when you update it.
 - Inferred install locations are labelled with their source; inferences that do not resemble the program name are discarded, so a few programs show no location.
 - Junk idle time uses the newer of modified and accessed time, which errs on the conservative side.
 - The quarantine occupies space on the original disk until purged after 7 days; purge it from the Quarantine window if space is needed now.
-- Confirmation and result dialogs are still the light system `MessageBox`.
+- Sorting by content knows common keywords only; PDFs and images go by name.
+- The startup page does not list system services, drivers or tasks under the `Microsoft` folder; tracing during uninstall does check them.
 - Default apps apply to the current Windows account. Except for formats with no user choice and no other candidate, the user has to confirm once on the Windows Settings page; Windows 10/11 requires this.
 - The Settings page differs between Windows versions; some have no "Set default" button at the top, so formats must be picked one by one.
 
@@ -143,7 +163,7 @@ Not commitments; pick as needed.
 
 ## 7. Changelog
 
-### 0.8 — Thorough removal, fixes after ten testers (in progress, 2026-12-31)
+### 0.8 — Thorough removal, overview, organizer, new UI (2026-12-31)
 - New `src/Traces.cs` and `src/Remove.cs`, see "Thorough removal". Deletion moved from `LeftoverScanner` to `Remover`.
 - Ten testers who only saw the UI scored 0.7: weighted median 66.6 / 100, thorough removal lowest (45). Fixed as a result:
   - Junk cleaning deleted permanently when quarantining failed → now skipped; "old Windows installation" wrongly promised recovery → now says it cannot be restored.
@@ -151,6 +171,12 @@ Not commitments; pick as needed.
   - Lists stayed blank after switching category while scrolled down → `DarkList.SetCount` scrolls to the top first.
   - The quarantine window's Close button was covered; the clean confirmation did not say what is unrecoverable or name files.
 - Caught by testing during development: counting "the process that started it" as evidence walked up through terminals and editors to dozens of unrelated programs (blocked by the sandbox). Now only processes it started count, with a cap.
+- New "概况" home page; removal result page; clean, space, startup, default apps and quarantine pages in the new style; dark dialogs; keyboard operation.
+- New "整理文件" page: sorting, duplicates, move to another drive, all undoable or restorable.
+- Drive check rewritten: space and junk in one pass, started in the background at launch; sparse files and hard links are no longer over-counted (one 1 TB drive was off by about 100 GB).
+- Apps can be filtered by purpose and re-categorised; quarantine can restore selected files only; invalid scheduled tasks can be deleted.
+- **Fixed**: database `.log` files (e.g. `000020.log` in a browser's `IndexedDB`) were listed as old logs; 0.7 and earlier have this problem too (not ticked by default in 0.7).
+- Self-test code is no longer compiled into the release (`/define:SELFTEST` only in `tools/dev-build.bat`).
 
 ### 0.7 — Startup manager, default apps (2026-12-05)
 - New `src/Startup.cs` (`StartupManager`) and the 开机启动 page: startup items pinned on top, other programs added by ticking; enable/disable via Task Manager's `StartupApproved` mechanism; scheduled tasks and Store startup tasks; invalid items removed after backup.
