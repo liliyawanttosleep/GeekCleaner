@@ -10,7 +10,7 @@ using Microsoft.Win32;
 
 namespace GeekCleaner
 {
-    enum LeftKind { RegKey, RegValue, File, Dir, Service, Task }
+    enum LeftKind { RegKey, RegValue, File, Dir, Service, Task, Hosts, LinkArgs, Proxy, Cert, Wmi }
 
     class LeftoverItem
     {
@@ -21,8 +21,27 @@ namespace GeekCleaner
         public long Size = -1;   // 文件/文件夹的大小
         public string Warn = ""; // 需要特别注意的原因（这类项默认不勾选）
         public AppEntry App;     // 属于哪个程序（用于删除前再次安全检查）
+        public bool SysFile;     // Windows 目录里的单个文件（没有签名、有充分证据属于它）
+        public byte[] Raw;       // hosts 的原始行 / 证书内容
 
-        public string HiveFull { get { return Hive == "HKLM" ? "HKEY_LOCAL_MACHINE" : "HKEY_CURRENT_USER"; } }
+        public string HiveFull { get { return Hive == "HKLM" ? "HKEY_LOCAL_MACHINE" : Hive == "HKU" ? "HKEY_USERS" : "HKEY_CURRENT_USER"; } }
+
+        /// <summary>界面分组：0 程序文件，1 自启动，2 系统改动，3 注册信息。</summary>
+        public int Group
+        {
+            get
+            {
+                if (Kind == LeftKind.Dir || Kind == LeftKind.File) return 0;
+                if (Kind == LeftKind.Service || Kind == LeftKind.Task || Kind == LeftKind.Wmi) return 1;
+                if (Kind == LeftKind.Hosts || Kind == LeftKind.LinkArgs || Kind == LeftKind.Proxy || Kind == LeftKind.Cert) return 2;
+                string k = KeyPath ?? "";
+                if (Regex.IsMatch(k, @"\\(Run|RunOnce|Winlogon|SilentProcessExit|Image File Execution Options)(\\|$)", RegexOptions.IgnoreCase)) return 1;
+                if (Regex.IsMatch(k, @"\\(Policies|FirewallRules|Internet Explorer)(\\|$)", RegexOptions.IgnoreCase)) return 2;
+                return 3;
+            }
+        }
+
+        public static readonly string[] GroupNames = { "程序文件", "自动启动", "系统改动", "注册信息" };
 
         public string Display
         {
@@ -34,6 +53,11 @@ namespace GeekCleaner
                     case LeftKind.RegValue: return HiveFull + "\\" + KeyPath + "  →  [" + (ValueName == "" ? "(默认)" : ValueName) + "]";
                     case LeftKind.Service: return "服务: " + FsPath;
                     case LeftKind.Task: return "计划任务: " + FsPath;
+                    case LeftKind.Hosts: return "hosts: " + ValueName;
+                    case LeftKind.LinkArgs: return "快捷方式网址: " + FsPath;
+                    case LeftKind.Proxy: return "系统代理: " + ValueName;
+                    case LeftKind.Cert: return "根证书: " + ValueName;
+                    case LeftKind.Wmi: return "WMI 自启动: " + ValueName;
                     default: return FsPath;
                 }
             }
@@ -50,21 +74,15 @@ namespace GeekCleaner
                     case LeftKind.Service: return "系统服务";
                     case LeftKind.Task: return "计划任务";
                     case LeftKind.Dir: return "文件夹";
+                    case LeftKind.Hosts: return "hosts 记录";
+                    case LeftKind.LinkArgs: return "快捷方式";
+                    case LeftKind.Proxy: return "系统代理";
+                    case LeftKind.Cert: return "根证书";
+                    case LeftKind.Wmi: return "WMI";
                     default: return "文件";
                 }
             }
         }
-    }
-
-    class DeleteResult
-    {
-        public List<string> Failed = new List<string>();
-        public long Freed;
-        public int Done;
-        public string BackupFile;
-        public long Quarantined;      // 移入隔离区的字节数
-        public int QuarantinedCount;
-        public string QuarantineName;
     }
 
     /// <summary>扫描一个程序在注册表、磁盘、服务、计划任务中的全部关联项。</summary>
@@ -89,6 +107,7 @@ namespace GeekCleaner
             @"SOFTWARE\Microsoft\Windows\CurrentVersion\Appx",
             @"SOFTWARE\Microsoft\Windows\CurrentVersion\AppModel",
             @"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Perflib",
+            @"SOFTWARE\WOW6432Node\Classes",   // 与 Classes\WOW6432Node 是同一份内容，只看一处
             @"SOFTWARE\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel",
             @"SOFTWARE\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppContainer"
         };
@@ -97,7 +116,13 @@ namespace GeekCleaner
 
         readonly AppEntry app;
         readonly string inst;           // 可用于路径匹配的安装目录（已校验安全），否则为 null
-        readonly bool instSure;         // 安装目录是明确登记的（不是推断的）：只有这时才按路径匹配注册表值、服务、任务、快捷方式
+        public readonly Tracer Trace;   // 顺藤摸瓜的结果：只有主目录可信时才按路径匹配注册表值、服务、任务、快捷方式
+        bool instSure { get { return Trace.MainSure; } }
+        bool prepared;
+        public string Timing = "";      // 各阶段用时，自测时查看
+        System.Diagnostics.Stopwatch watch;
+        readonly HashSet<string> guids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);   // 它注册的组件编号
+        readonly HashSet<string> progIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase); // 它注册的文件类型
         public readonly List<string> Blocked = new List<string>(); // 被安全检查排除的位置
         readonly string publisher;
         readonly HashSet<string> terms = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -115,7 +140,6 @@ namespace GeekCleaner
             if (a.InstallLocation != null && a.InstallLocation.Length >= 8 && Util.IsSafePath(a.InstallLocation) &&
                 Guard.CheckWholeDirQuiet(a.InstallLocation))
                 inst = a.InstallLocation;
-            instSure = inst != null && !a.LocationGuessed;
 
             string clean = CleanName(a.Name);
             AddTerm(clean);
@@ -129,6 +153,15 @@ namespace GeekCleaner
             }
             string pub = (a.Publisher ?? "").Trim();
             if (pub.Length >= 3 && !Blacklist.Contains(pub) && !terms.Contains(pub)) publisher = pub;
+            Trace = new Tracer(a, inst, terms);
+        }
+
+        /// <summary>收集证据。要在运行程序自带的卸载程序之前调用。</summary>
+        public void Prepare(Action<string> progress, CancellationToken ct)
+        {
+            if (prepared) return;
+            Trace.Build(progress, ct);
+            prepared = true;
         }
 
         public IEnumerable<string> Terms { get { return terms; } }
@@ -143,6 +176,9 @@ namespace GeekCleaner
             }
             return s.Trim();
         }
+
+        /// <summary>到处都有的通用名称（bin、app、update…），不能作为归属依据。</summary>
+        public static bool IsGeneric(string name) { return Blacklist.Contains(name) || name.Length < 3; }
 
         void AddTerm(string s)
         {
@@ -181,7 +217,11 @@ namespace GeekCleaner
             items = new List<LeftoverItem>();
             addedKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             addedDirs = new List<string>();
+            Blocked.Clear();
+            Prepare(progress, ct);
 
+            Timing = "";
+            watch = System.Diagnostics.Stopwatch.StartNew();
             // 1. 程序自身的卸载注册表项
             if (app.RegHive != null && app.RegPath != null)
             {
@@ -193,11 +233,13 @@ namespace GeekCleaner
             // 2. 全面遍历注册表 HKCU\Software 与 HKLM\SOFTWARE（含 WOW6432Node、Classes）
             try
             {
-                Parallel.ForEach(new[] { "HKCU", "HKLM" }, delegate(string hive)
+                var roots = new List<string[]> { new[] { "HKCU", "SOFTWARE" }, new[] { "HKLM", "SOFTWARE" } };
+                foreach (string sid in OtherUsers()) roots.Add(new[] { "HKU", sid + "\\SOFTWARE" });
+                Parallel.ForEach(roots, delegate(string[] r)
                 {
-                    using (var bk = OpenHive(hive))
-                    using (var k = bk.OpenSubKey("SOFTWARE"))
-                        if (k != null) Walk(k, hive, "SOFTWARE", 0);
+                    using (var bk = OpenHive(r[0]))
+                    using (var k = bk.OpenSubKey(r[1]))
+                        if (k != null) Walk(k, r[0], r[1], 0);
                 });
             }
             catch (AggregateException ae)
@@ -206,16 +248,25 @@ namespace GeekCleaner
                 throw;
             }
 
+            Lap("注册表");
             ScanServices();
             ScanFirewall();
             ScanTasks();
+            Lap("服务和任务");
+            ScanComponents();
+            Lap("组件");
+            ScanChanges();
+            Lap("系统改动");
             ScanFiles();
-            return items;
+            Lap("文件");
+            return Tidy();
         }
+
+        void Lap(string name) { Timing += name + " " + watch.Elapsed.TotalSeconds.ToString("0.0") + "s  "; watch.Restart(); }
 
         public static RegistryKey OpenHive(string hive)
         {
-            return RegistryKey.OpenBaseKey(hive == "HKLM" ? RegistryHive.LocalMachine : RegistryHive.CurrentUser, RegistryView.Registry64);
+            return RegistryKey.OpenBaseKey(hive == "HKLM" ? RegistryHive.LocalMachine : hive == "HKU" ? RegistryHive.Users : RegistryHive.CurrentUser, RegistryView.Registry64);
         }
 
         void AddKey(string hive, string path, string detail)
@@ -233,27 +284,29 @@ namespace GeekCleaner
             // 值：数据或名称中引用了安装目录
             if (instSure)
             {
-                string[] names = null;
-                try { names = key.GetValueNames(); } catch { }
-                if (names != null)
+                bool usage = path.IndexOf(@"\UserAssist\", StringComparison.OrdinalIgnoreCase) >= 0;
+                var hits = new List<string[]>();
+                try { Sys.EachPathValue(key, usage, delegate(string n, string v)
                 {
-                    foreach (string n in names)
+                    if (Trace.Mentions(n) != null || (usage && Trace.Mentions(UsagePath(n)) != null)) hits.Add(new[] { n, usage ? "使用记录" : n });
+                    else if (v != null && Trace.Mentions(v) != null) hits.Add(new[] { n, v.Replace('\0', ' ').Trim() });
+                }); } catch { }
+                {
+                    foreach (var h in hits)
                     {
+                        string n = h[0];
                         try
                         {
-                            string shown = null;
-                            if (Util.ContainsPath(n, inst)) shown = n;
-                            else
+                            string shown = h[1];
+                            if (shown != null)
                             {
-                                object v = key.GetValue(n, null, RegistryValueOptions.DoNotExpandEnvironmentNames);
-                                string s = v as string;
-                                if (s != null) { if (Util.ContainsPath(s, inst)) shown = s; }
-                                else
+                                // 组件注册（CLSID / TypeLib / AppID）：整个编号项一起删，不留空壳
+                                Match com = ComRx.Match(path);
+                                if (com.Success)
                                 {
-                                    var arr = v as string[];
-                                    if (arr != null)
-                                        foreach (string x in arr)
-                                            if (Util.ContainsPath(x, inst)) { shown = x; break; }
+                                    lock (guids) guids.Add(com.Groups[2].Value);
+                                    AddKey(hive, com.Groups[1].Value, "组件注册: " + shown);
+                                    shown = null;
                                 }
                             }
                             if (shown != null && n == "" && path.EndsWith("\\command", StringComparison.OrdinalIgnoreCase))
@@ -263,14 +316,16 @@ namespace GeekCleaner
                                 int cut = verb.LastIndexOf('\\');
                                 if (cut > 0 && verb.Substring(0, cut).EndsWith("\\shell", StringComparison.OrdinalIgnoreCase))
                                 {
-                                    AddKey(hive, verb, "右键菜单/打开方式: " + (shown.Length > 120 ? shown.Substring(0, 120) + "…" : shown));
+                                    string cls = OwnClass(hive, verb);
+                                    if (cls != null) lock (progIds) progIds.Add(cls.Substring(cls.LastIndexOf('\\') + 1));
+                                    AddKey(hive, cls ?? verb, (cls != null ? "它注册的文件类型: " : "右键菜单: ") + (shown.Length > 120 ? shown.Substring(0, 120) + "…" : shown));
                                     shown = null;
                                 }
                             }
                             if (shown != null)
                             {
                                 if (shown.Length > 160) shown = shown.Substring(0, 160) + "…";
-                                Add(new LeftoverItem { Kind = LeftKind.RegValue, Hive = hive, KeyPath = path, ValueName = n, Detail = "引用安装目录: " + shown });
+                                Add(new LeftoverItem { Kind = LeftKind.RegValue, Hive = hive, KeyPath = path, ValueName = n, Detail = "指向它的文件: " + shown });
                             }
                         }
                         catch { }
@@ -278,8 +333,8 @@ namespace GeekCleaner
                 }
             }
 
-            // 顶层两级并行遍历（Classes、Microsoft、WOW6432Node 等大分支同时扫描）
-            if (depth <= 1) Parallel.ForEach(subs, delegate(string sub) { Visit(key, hive, path, depth, sub); });
+            // 顶层两级和子项很多的分支并行遍历（Classes\CLSID 等一个分支就有上万项）
+            if (depth <= 1 || subs.Length > 300) Parallel.ForEach(subs, delegate(string sub) { Visit(key, hive, path, depth, sub); });
             else foreach (string sub in subs) Visit(key, hive, path, depth, sub);
         }
 
@@ -341,10 +396,13 @@ namespace GeekCleaner
                             using (var s = k.OpenSubKey(sub))
                             {
                                 if (s == null) continue;
-                                string img = s.GetValue("ImagePath", null, RegistryValueOptions.DoNotExpandEnvironmentNames) as string;
-                                if (img == null) continue;
-                                if (instSure && Util.ContainsPath(img, inst))
-                                    Add(new LeftoverItem { Kind = LeftKind.Service, FsPath = sub, Detail = img });
+                                string cmd = Sys.ServiceCommand(s);
+                                if (!instSure || cmd.Length == 0) continue;
+                                string hit = Trace.Mentions(cmd) ?? Sys.FilesIn(cmd).FirstOrDefault(Trace.Has);
+                                if (hit == null) continue;
+                                object type = s.GetValue("Type");
+                                bool drv = type is int && ((int)type & 3) != 0;
+                                Add(new LeftoverItem { Kind = LeftKind.Service, FsPath = sub, Detail = (drv ? "驱动，运行 " : "服务，运行 ") + hit });
                             }
                         }
                         catch (OperationCanceledException) { throw; }
@@ -369,7 +427,7 @@ namespace GeekCleaner
                     foreach (string n in k.GetValueNames())
                     {
                         string s = k.GetValue(n) as string;
-                        if (s != null && Util.ContainsPath(s, inst))
+                        if (s != null && Trace.Mentions(s) != null)
                             Add(new LeftoverItem { Kind = LeftKind.RegValue, Hive = "HKLM", KeyPath = path, ValueName = n, Detail = "防火墙规则" });
                     }
                 }
@@ -379,44 +437,35 @@ namespace GeekCleaner
 
         void ScanTasks()
         {
-            string root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "Tasks");
-            if (!Directory.Exists(root)) return;
-            var stack = new Stack<string>();
-            stack.Push(root);
-            while (stack.Count > 0)
+            if (!instSure) return;
+            string root = Sys.TaskRoot;
+            foreach (string f in Sys.TaskFiles())
             {
-                string d = stack.Pop();
+                Tick("计划任务");
                 try
                 {
-                    foreach (string sub in Directory.GetDirectories(d))
-                    {
-                        if (d == root && string.Equals(Path.GetFileName(sub), "Microsoft", StringComparison.OrdinalIgnoreCase)) continue;
-                        stack.Push(sub);
-                    }
-                    foreach (string f in Directory.GetFiles(d))
-                    {
-                        Tick("计划任务");
-                        try
-                        {
-                            bool hit = false;
-                            if (instSure && new FileInfo(f).Length < 1024 * 1024)
-                                hit = Util.ContainsPath(File.ReadAllText(f), inst);
-                            if (hit)
-                                Add(new LeftoverItem { Kind = LeftKind.Task, FsPath = f.Substring(root.Length), Detail = "任务指向安装目录" });
-                        }
-                        catch (OperationCanceledException) { throw; }
-                        catch { }
-                    }
+                    if (new FileInfo(f).Length >= 1024 * 1024) continue;
+                    string hit = Trace.Mentions(File.ReadAllText(f).Replace("&amp;", "&"));
+                    if (hit != null) Add(new LeftoverItem { Kind = LeftKind.Task, FsPath = f.Substring(root.Length), Detail = "定时运行 " + hit });
                 }
                 catch (OperationCanceledException) { throw; }
                 catch { }
             }
         }
 
-        void AddPath(string p, string detail)
+        void AddPath(string p, string detail) { AddPath(p, detail, ""); }
+
+        void AddPath(string p, string detail, string warn)
         {
             p = Util.Norm(p);
             if (p == null) return;
+            if (Util.IsUnder(p, Environment.GetFolderPath(Environment.SpecialFolder.Windows)))
+            {
+                // Windows 目录里只接受追查到的单个文件，且必须没有签名
+                if (File.Exists(p) && !Sys.IsSigned(p))
+                    Add(new LeftoverItem { Kind = LeftKind.File, FsPath = p, Detail = detail, App = app, SysFile = true, Size = new FileInfo(p).Length, Warn = warn, Checked = warn.Length == 0 });
+                return;
+            }
             if (!Util.IsSafePath(p)) { lock (Blocked) Blocked.Add(p + "  （系统或平台目录）"); return; }
             foreach (string d in addedDirs)
                 if (Util.IsUnder(p, d)) return;
@@ -431,14 +480,16 @@ namespace GeekCleaner
                 addedDirs.Add(p);
                 it.Size = Util.DirSize(p, ct);
                 bool isInst = inst != null && string.Equals(p, inst, StringComparison.OrdinalIgnoreCase);
-                if (isInst && app.LocationGuessed) it.Warn = "安装目录是推断的，请打开确认确实是这个程序的文件夹";
+                if (isInst && !instSure) it.Warn = "安装目录是推断的，请打开确认确实是这个程序的文件夹";
                 else if (!isInst && it.Size >= 20L << 30) it.Warn = "文件夹很大（" + Util.FormatSize(it.Size) + "），请确认里面没有你的其他数据";
                 else if (!isInst && it.Size >= 2L << 30 && !Guard.NameLike(p, app)) it.Warn = "文件夹名与程序名不太相符，且超过 2 GB";
+                else if (!isInst && !Trace.Has(p) && HasPersonalData(p)) it.Warn = "里面可能有你的数据（笔记、存档、文档）";
             }
             else
             {
                 try { it.Size = new FileInfo(p).Length; } catch { }
             }
+            if (warn.Length > 0) it.Warn = warn;
             if (it.Warn.Length > 0) it.Checked = false;
             Add(it);
         }
@@ -471,7 +522,13 @@ namespace GeekCleaner
         void ScanFiles()
         {
             if (inst != null && Directory.Exists(inst))
-                AddPath(inst, app.LocationGuessed ? "安装目录（推断得出，请确认）" : "安装目录");
+                AddPath(inst, instSure ? "安装目录" : "安装目录（推断得出，请确认）");
+            foreach (string o in Trace.Owned)
+            {
+                string w;
+                if (Trace.Why.TryGetValue(o, out w)) AddPath(o, "隐藏组件：" + w);
+            }
+            foreach (var kv in Trace.Weak) AddPath(kv.Key, "可能有关：" + kv.Value, "证据不足，请确认：" + kv.Value);
 
             string roaming = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
             string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
@@ -497,15 +554,18 @@ namespace GeekCleaner
                 Environment.GetFolderPath(Environment.SpecialFolder.CommonPrograms),
                 Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
                 Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory),
-                Path.Combine(roaming, @"Microsoft\Internet Explorer\Quick Launch")
+                Path.Combine(roaming, @"Microsoft\Internet Explorer\Quick Launch"),
+                Environment.GetFolderPath(Environment.SpecialFolder.Startup), Environment.GetFolderPath(Environment.SpecialFolder.CommonStartup)
             };
             ScanDirRoot(lnkRoots[0], "开始菜单文件夹");
             ScanDirRoot(lnkRoots[1], "开始菜单文件夹");
             if (!instSure) return;
             Encoding latin = Encoding.GetEncoding(28591);
+            var seenLnk = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (string r in lnkRoots)
             {
                 if (string.IsNullOrEmpty(r) || !Directory.Exists(r)) continue;
+                bool desk = r == lnkRoots[2] || r == lnkRoots[3];   // 桌面上可能放着整个资料库，快捷方式只会在最外两层
                 var stack = new Stack<string>();
                 stack.Push(r);
                 while (stack.Count > 0)
@@ -513,17 +573,18 @@ namespace GeekCleaner
                     string d = stack.Pop();
                     try
                     {
-                        foreach (string sub in Directory.GetDirectories(d)) stack.Push(sub);
+                        if (!desk || d == r) foreach (string sub in Directory.GetDirectories(d)) stack.Push(sub);
                         foreach (string f in Directory.GetFiles(d, "*.lnk"))
                         {
                             Tick(f);
+                            if (!seenLnk.Add(f)) continue;
                             try
                             {
                                 byte[] b = File.ReadAllBytes(f);
                                 if (b.Length > 1024 * 1024) continue;
-                                if (Util.ContainsPath(latin.GetString(b), inst) || Util.ContainsPath(Encoding.Unicode.GetString(b), inst) ||
-                                    (b.Length > 1 && Util.ContainsPath(Encoding.Unicode.GetString(b, 1, b.Length - 1), inst)))
-                                    AddPath(f, "快捷方式");
+                                string s1 = latin.GetString(b), s2 = Encoding.Unicode.GetString(b), s3 = b.Length > 1 ? Encoding.Unicode.GetString(b, 1, b.Length - 1) : "";
+                                if (Trace.Mentions(s1) != null || Trace.Mentions(s2) != null || Trace.Mentions(s3) != null) AddPath(f, "快捷方式");
+                                else ScanLinkUrl(f, s2 + "\n" + s3);
                             }
                             catch (OperationCanceledException) { throw; }
                             catch { }
@@ -535,170 +596,291 @@ namespace GeekCleaner
             }
         }
 
-        // ================= 删除 =================
+        // ================= 组件、系统改动 =================
 
-        static string Esc(string s) { return s.Replace("\\", "\\\\").Replace("\"", "\\\""); }
+        static readonly Regex ComRx = new Regex(@"^(.*\\(?:CLSID|TypeLib|AppID)\\(\{[0-9A-F\-]{36}\}))(?:\\|$)", RegexOptions.IgnoreCase);
 
-        static string Hex(byte[] b)
+        static readonly HashSet<string> SharedClasses = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
+            "*", "directory", "folder", "drive", "allfilesystemobjects", "systemfileassociations", "applications", "unknown", "lnkfile",
+            "exefile", "dllfile", "txtfile", "http", "https", "ftp", "mailto", "desktopbackground", "libraryfolder", "network", "printers"
+        };
+
+        /// <summary>动作项所在的类型如果是这个程序自己注册的（全部打开命令都指向它），返回整个类型项，否则 null。</summary>
+        string OwnClass(string hive, string verb)
         {
-            var sb = new StringBuilder();
-            for (int i = 0; i < b.Length; i++) { if (i > 0) sb.Append(','); sb.Append(b[i].ToString("x2")); }
-            return sb.ToString();
+            Match m = Regex.Match(verb, @"^(.*\\Classes\\(?:WOW6432Node\\)?(Applications\\)?([^\\]+))\\shell\\[^\\]+$", RegexOptions.IgnoreCase);
+            if (!m.Success || m.Groups[3].Value.StartsWith(".") || (!m.Groups[2].Success && SharedClasses.Contains(m.Groups[3].Value))) return null;
+            try
+            {
+                using (var bk = OpenHive(hive))
+                using (var sh = bk.OpenSubKey(m.Groups[1].Value + "\\shell"))
+                    foreach (string v in sh.GetSubKeyNames())
+                        using (var c = sh.OpenSubKey(v + "\\command"))
+                            if (c != null && Trace.Mentions(c.GetValue("") as string ?? "") == null) return null;
+                return m.Groups[1].Value;
+            }
+            catch { return null; }
         }
 
-        static string RegLine(string name, object v, RegistryValueKind kind)
+        static IEnumerable<string> OtherUsers()
         {
-            string n = name == "" ? "@" : "\"" + Esc(name) + "\"";
-            switch (kind)
+            var l = new List<string>();
+            try
             {
-                case RegistryValueKind.String: return n + "=\"" + Esc((string)v) + "\"";
-                case RegistryValueKind.DWord: return n + "=dword:" + ((int)v).ToString("x8");
-                case RegistryValueKind.QWord: return n + "=hex(b):" + Hex(BitConverter.GetBytes((long)v));
-                case RegistryValueKind.ExpandString: return n + "=hex(2):" + Hex(Encoding.Unicode.GetBytes((string)v + "\0"));
-                case RegistryValueKind.MultiString: return n + "=hex(7):" + Hex(Encoding.Unicode.GetBytes(string.Join("\0", (string[])v) + "\0\0"));
-                case RegistryValueKind.Binary: return n + "=hex:" + Hex((byte[])v);
-                default: return ";" + n + " (未备份的类型 " + kind + ")";
+                string me = System.Security.Principal.WindowsIdentity.GetCurrent().User.Value;
+                using (var bk = OpenHive("HKU"))
+                    if (bk != null) l.AddRange(bk.GetSubKeyNames().Where(s => Regex.IsMatch(s, @"^S-1-5-21-[\d\-]+$") && s != me));
+            }
+            catch { }
+            return l;
+        }
+
+        /// <summary>开始菜单使用记录里的路径（ROT13 编码，Program Files 用固定编号表示）。</summary>
+        static string UsagePath(string n)
+        {
+            var c = n.ToCharArray();
+            for (int i = 0; i < c.Length; i++)
+            {
+                if (c[i] >= 'a' && c[i] <= 'z') c[i] = (char)('a' + (c[i] - 'a' + 13) % 26);
+                else if (c[i] >= 'A' && c[i] <= 'Z') c[i] = (char)('A' + (c[i] - 'A' + 13) % 26);
+            }
+            return new string(c).Replace("{7C5A40EF-A0FB-4BFC-874A-C0F2E0B9FA8E}", Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86))
+                                .Replace("{6D809377-6AF0-444B-8957-A3773F02200E}", Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles));
+        }
+
+        /// <summary>组件编号和文件类型在别处的登记：右键菜单扩展、图标叠加、浏览器扩展、打开方式列表、已注册应用。</summary>
+        void ScanComponents()
+        {
+            if (!instSure) return;
+            string[] handlers = {
+                @"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\ShellIconOverlayIdentifiers", @"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Browser Helper Objects",
+                @"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Explorer\Browser Helper Objects", @"SOFTWARE\Microsoft\Active Setup\Installed Components"
+            };
+            string[] approved = {
+                @"SOFTWARE\Microsoft\Windows\CurrentVersion\Shell Extensions\Approved", @"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\ShellExecuteHooks",
+                @"SOFTWARE\Microsoft\Windows\CurrentVersion\ShellServiceObjectDelayLoad"
+            };
+            foreach (string hive in new[] { "HKCU", "HKLM" })
+                using (var bk = OpenHive(hive))
+                {
+                    if (guids.Count > 0)
+                    {
+                        var parents = handlers.ToList();
+                        foreach (string c in new[] { "*", "Directory", @"Directory\Background", "Folder", "Drive", "AllFilesystemObjects", "lnkfile" })
+                            foreach (string h in new[] { "ContextMenuHandlers", "PropertySheetHandlers", "DragDropHandlers", "CopyHookHandlers", "ColumnHandlers" })
+                                parents.Add(@"SOFTWARE\Classes\" + c + @"\shellex\" + h);
+                        foreach (string p in parents)
+                            Each(bk, p, (k, sub) =>
+                            {
+                                using (var c = k.OpenSubKey(sub))
+                                    if (guids.Contains(sub) || (c != null && guids.Contains(c.GetValue("") as string ?? ""))) AddKey(hive, p + "\\" + sub, "登记了它的组件");
+                            });
+                        foreach (string p in approved)
+                            using (var k = Open(bk, p))
+                                if (k != null)
+                                    foreach (string n in k.GetValueNames())
+                                        if (guids.Contains(n) || guids.Contains(k.GetValue(n) as string ?? ""))
+                                            Add(new LeftoverItem { Kind = LeftKind.RegValue, Hive = hive, KeyPath = p, ValueName = n, Detail = "登记了它的组件" });
+                    }
+                    if (progIds.Count > 0)
+                        Each(bk, @"SOFTWARE\Classes", (k, sub) =>
+                        {
+                            if (!sub.StartsWith(".")) return;
+                            using (var o = k.OpenSubKey(sub + "\\OpenWithProgids"))
+                                if (o != null)
+                                    foreach (string n in o.GetValueNames())
+                                        if (progIds.Contains(n)) Add(new LeftoverItem { Kind = LeftKind.RegValue, Hive = hive, KeyPath = @"SOFTWARE\Classes\" + sub + "\\OpenWithProgids", ValueName = n, Detail = "打开方式里的登记" });
+                        });
+                    using (var ra = Open(bk, @"SOFTWARE\RegisteredApplications"))
+                        if (ra != null)
+                            foreach (string n in ra.GetValueNames())
+                            {
+                                string cap = ra.GetValue(n) as string ?? "";
+                                bool gone;
+                                lock (addedKeys) gone = addedKeys.Any(a => a.StartsWith(hive + "\\", StringComparison.OrdinalIgnoreCase) && Util.IsUnder(cap, a.Substring(hive.Length + 1)));
+                                if (gone || terms.Contains(n)) Add(new LeftoverItem { Kind = LeftKind.RegValue, Hive = hive, KeyPath = @"SOFTWARE\RegisteredApplications", ValueName = n, Detail = "默认应用列表里的登记" });
+                            }
+                }
+        }
+
+        static RegistryKey Open(RegistryKey bk, string p) { try { return bk.OpenSubKey(p); } catch { return null; } }
+
+        void Each(RegistryKey bk, string path, Action<RegistryKey, string> f)
+        {
+            using (var k = Open(bk, path))
+                if (k != null)
+                    foreach (string sub in k.GetSubKeyNames()) { Tick(path); try { f(k, sub); } catch (OperationCanceledException) { throw; } catch { } }
+        }
+
+        string badHost; // 已证实是它写入的主页网址
+
+        /// <summary>它对系统的改动：浏览器策略与主页、代理、hosts、根证书、WMI。只列能证明是它改的；拿不准的默认不勾选。</summary>
+        void ScanChanges()
+        {
+            if (!instSure) return;
+            bool managed = Sys.Managed();
+            string[] browsers = { @"Google\Chrome", @"Chromium", @"Microsoft\Edge", @"BraveSoftware\Brave", @"Mozilla\Firefox" };
+            foreach (string hive in new[] { "HKLM", "HKCU" })
+                using (var bk = OpenHive(hive))
+                {
+                    foreach (string b in browsers)
+                    {
+                        var vals = new List<string[]>();
+                        ReadValues(bk, @"SOFTWARE\Policies\" + b, vals, 0);
+                        if (!vals.Any(v => Trace.HasWord(v[2]))) continue;
+                        foreach (var v in vals)
+                        {
+                            bool sure = Trace.HasWord(v[2]);
+                            if (sure && v[2].Contains("://")) badHost = Host(v[2]);
+                            bool hijack = Regex.IsMatch(v[0] + "\\" + v[1], "Homepage|NewTab|RestoreOnStartup|DefaultSearch|ExtensionInstallForcelist|ExtensionSettings|Proxy", RegexOptions.IgnoreCase);
+                            if (!sure && !hijack) continue;
+                            Add(new LeftoverItem
+                            {
+                                Kind = LeftKind.RegValue, Hive = hive, KeyPath = v[0], ValueName = v[1], Checked = !managed,
+                                Detail = (sure ? "强制设置浏览器: " : "与它写入的浏览器设置在一起: ") + v[2],
+                                Warn = managed ? "这台电脑由单位管理，可能是管理员设置的" : ""
+                            });
+                        }
+                    }
+                    using (var ie = Open(bk, @"SOFTWARE\Microsoft\Internet Explorer\Main"))
+                        if (ie != null)
+                            foreach (string n in new[] { "Start Page", "Search Page", "Default_Page_URL", "Default_Search_URL" })
+                                if (Trace.HasWord(ie.GetValue(n) as string)) Add(new LeftoverItem { Kind = LeftKind.RegValue, Hive = hive, KeyPath = @"SOFTWARE\Microsoft\Internet Explorer\Main", ValueName = n, Detail = "主页被改成 " + ie.GetValue(n) + "，将恢复 Windows 默认" });
+                }
+
+            using (var bk = OpenHive("HKCU"))
+            using (var k = Open(bk, Sys.InetKey))
+                if (k != null)
+                {
+                    string srv = k.GetValue("ProxyServer") as string ?? "", pac = k.GetValue("AutoConfigURL") as string ?? "";
+                    bool on = k.GetValue("ProxyEnable") is int && (int)k.GetValue("ProxyEnable") != 0;
+                    int port = Sys.LocalProxyPort();
+                    var it = new LeftoverItem { Kind = LeftKind.Proxy, Hive = "HKCU", KeyPath = Sys.InetKey, ValueName = on && srv.Length > 0 ? srv : pac };
+                    if (Trace.ProxyOwner != null && on) { it.Detail = "由 " + Path.GetFileName(Trace.ProxyOwner) + " 接管上网，将改回直接连接"; Add(it); }
+                    else if ((on && Trace.HasWord(srv)) || Trace.HasWord(pac)) { it.Detail = "指向它的服务器，将改回直接连接"; Add(it); }
+                    else if (port > 0 && Sys.ListenerPid(port) == 0)
+                    {
+                        it.Detail = "指向本机 " + port + " 端口";
+                        it.Warn = "这个代理没有程序在运行，会导致浏览器上不了网；如果不是你自己的代理软件设的，请勾选";
+                        it.Checked = false;
+                        Add(it);
+                    }
+                }
+
+            try
+            {
+                string hosts = Sys.HostsPath;
+                if (File.Exists(hosts))
+                    foreach (string l in Encoding.GetEncoding(28591).GetString(File.ReadAllBytes(hosts)).Split('\n'))
+                    {
+                        byte[] raw = Encoding.GetEncoding(28591).GetBytes(l.TrimEnd('\r'));
+                        string t = Encoding.UTF8.GetString(raw).Trim();
+                        if (t.Length == 0 || t.StartsWith("#") || !Trace.HasWord(t)) continue;
+                        Add(new LeftoverItem { Kind = LeftKind.Hosts, FsPath = hosts, ValueName = t, Raw = raw, Detail = "它改写的网址指向，将删掉这一行" });
+                    }
+            }
+            catch { }
+
+            foreach (var c in Sys.RootCerts())
+                if (Trace.HasWord(c.Subject) || (publisher != null && Sys.Fold(publisher).Length >= 5 && Sys.Fold(c.Subject).Contains(Sys.Fold(publisher))))
+                    Add(new LeftoverItem { Kind = LeftKind.Cert, Hive = c.Store, FsPath = c.Thumb, ValueName = c.Subject, Raw = c.Raw, Detail = "它装入的根证书，可用来监看加密网页" });
+
+            foreach (var w in Sys.WmiConsumers())
+                if (Trace.Mentions(w.Command) != null) Add(new LeftoverItem { Kind = LeftKind.Wmi, FsPath = w.Path, ValueName = w.Name, Detail = "隐藏的自启动: " + w.Command.Trim() });
+        }
+
+        static string Host(string url)
+        {
+            Uri u;
+            return Uri.TryCreate(url.Trim(), UriKind.Absolute, out u) ? u.Host : null;
+        }
+
+        static void ReadValues(RegistryKey bk, string path, List<string[]> to, int depth)
+        {
+            using (var k = Open(bk, path))
+            {
+                if (k == null) return;
+                foreach (string n in k.GetValueNames()) to.Add(new[] { path, n, Convert.ToString(k.GetValue(n)) });
+                if (depth < 3) foreach (string s in k.GetSubKeyNames()) ReadValues(bk, path + "\\" + s, to, depth + 1);
             }
         }
 
-        static string Backup(List<LeftoverItem> sel, string appName)
+        static readonly Regex LnkUrl = new Regex(@"https?://[^\s""\0]+", RegexOptions.IgnoreCase);
+
+        /// <summary>浏览器快捷方式目标后面被加上的网址。</summary>
+        void ScanLinkUrl(string lnk, string text)
         {
-            var reg = sel.Where(i => i.Kind == LeftKind.RegKey || i.Kind == LeftKind.RegValue).ToList();
-            if (reg.Count == 0) return null;
-            Directory.CreateDirectory(Util.BackupRoot);
-            string safe = Regex.Replace(appName, @"[^\w\-\. ]", "_");
-            if (safe.Length > 40) safe = safe.Substring(0, 40);
-            string file = Path.Combine(Util.BackupRoot, DateTime.Now.ToString("yyyyMMdd_HHmmss") + "_" + safe + ".reg");
-            var sb = new StringBuilder("Windows Registry Editor Version 5.00\r\n\r\n");
-            foreach (var it in reg)
+            if (!Regex.IsMatch(text, @"\\(chrome|msedge|firefox|iexplore|brave|360chrome|360se|qqbrowser|opera)\.exe", RegexOptions.IgnoreCase)) return;
+            foreach (Match m in LnkUrl.Matches(text))
+            {
+                if (!Trace.HasWord(m.Value) && (badHost == null || !string.Equals(Host(m.Value), badHost, StringComparison.OrdinalIgnoreCase))) continue;
+                Add(new LeftoverItem { Kind = LeftKind.LinkArgs, FsPath = lnk, Detail = "浏览器快捷方式被加上网址 " + Host(m.Value) + "，将去掉网址、保留快捷方式" });
+                return;
+            }
+        }
+
+        static readonly HashSet<string> PersonalExt = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
+            ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".pdf", ".md", ".note", ".enex", ".sav", ".save", ".db", ".sqlite", ".sqlite3", ".kdbx", ".psd", ".mp4", ".mov"
+        };
+
+        /// <summary>数据文件夹里有没有像是用户自己产生的内容。</summary>
+        static bool HasPersonalData(string dir)
+        {
+            int seen = 0;
+            var stack = new Stack<string>();
+            stack.Push(dir);
+            while (stack.Count > 0 && seen < 5000)
             {
                 try
                 {
-                    if (it.Kind == LeftKind.RegKey)
+                    foreach (var x in new DirectoryInfo(stack.Pop()).EnumerateFileSystemInfos())
                     {
-                        string tmp = Path.GetTempFileName();
-                        Util.RunWait("reg.exe", "export \"" + it.HiveFull + "\\" + it.KeyPath + "\" \"" + tmp + "\" /y", true);
-                        string text = File.ReadAllText(tmp, Encoding.Unicode);
-                        File.Delete(tmp);
-                        int nl = text.IndexOf('\n');
-                        if (nl >= 0) sb.Append(text.Substring(nl + 1).TrimStart('\r', '\n')).Append("\r\n");
-                    }
-                    else
-                    {
-                        using (var bk = OpenHive(it.Hive))
-                        using (var k = bk.OpenSubKey(it.KeyPath))
-                        {
-                            if (k == null) continue;
-                            object v = k.GetValue(it.ValueName, null, RegistryValueOptions.DoNotExpandEnvironmentNames);
-                            if (v == null) continue;
-                            sb.Append("[" + it.HiveFull + "\\" + it.KeyPath + "]\r\n");
-                            sb.Append(RegLine(it.ValueName, v, k.GetValueKind(it.ValueName))).Append("\r\n\r\n");
-                        }
+                        seen++;
+                        if ((x.Attributes & FileAttributes.ReparsePoint) != 0) continue;
+                        if (x is FileInfo) { if (PersonalExt.Contains(x.Extension)) return true; }
+                        else if (x.Name.IndexOf("cache", StringComparison.OrdinalIgnoreCase) < 0) stack.Push(x.FullName);
                     }
                 }
                 catch { }
             }
-            File.WriteAllText(file, sb.ToString(), Encoding.Unicode);
-            return file;
+            return false;
         }
 
-        /// <summary>值被删除后，如果所在的项已经完全为空，则一并向上清理空项。</summary>
-        static void CleanupEmpty(RegistryKey bk, string path)
+        /// <summary>去重：整项已在清单里的，不再重复列出它下面的值和子项。</summary>
+        List<LeftoverItem> Tidy()
         {
-            for (int i = 0; i < 5; i++)
+            var keys = items.Where(i => i.Kind == LeftKind.RegKey).Select(i => i.Hive + "\\" + i.KeyPath).ToList();
+            var set = new HashSet<string>(keys, StringComparer.OrdinalIgnoreCase);
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var r = new List<LeftoverItem>();
+            foreach (var it in items)
             {
-                if (path.Split('\\').Length < 3) return;
-                using (var k = bk.OpenSubKey(path))
+                if (it.KeyPath != null && it.Kind != LeftKind.Proxy)
                 {
-                    if (k == null) return;
-                    if (k.ValueCount != 0 || k.SubKeyCount != 0) return;
+                    string p = it.Hive + "\\" + it.KeyPath;
+                    if (it.Kind == LeftKind.RegKey) p = p.Substring(0, p.LastIndexOf('\\'));
+                    bool under = false;
+                    for (; p.Length > 5; p = p.Substring(0, p.LastIndexOf('\\'))) { if (set.Contains(p)) { under = true; break; } if (p.IndexOf('\\') < 0) break; }
+                    if (under) continue;
                 }
-                bk.DeleteSubKey(path, false);
-                path = path.Substring(0, path.LastIndexOf('\\'));
+                if (seen.Add(it.Display)) r.Add(it);
             }
-        }
-
-        public static DeleteResult Delete(List<LeftoverItem> sel, string appName, Action<string> progress)
-        {
-            var r = new DeleteResult();
-            try { r.BackupFile = Backup(sel, appName); }
-            catch (Exception ex) { r.Failed.Add("注册表备份失败: " + ex.Message); }
-
-            // 先结束仍在运行的进程：对每个要删除的文件夹（通常就是安装目录）压制看门狗
-            foreach (var it in sel.Where(i => i.Kind == LeftKind.Dir))
-                Util.KillProcessesUnder(it.FsPath);
-
-            var q = Quarantine.Begin(appName);
-            var order = new[] { LeftKind.Service, LeftKind.Task, LeftKind.RegValue, LeftKind.RegKey, LeftKind.File, LeftKind.Dir };
-            foreach (LeftKind kind in order)
-            {
-                foreach (var it in sel.Where(i => i.Kind == kind).OrderByDescending(i => (i.KeyPath ?? i.FsPath ?? "").Length))
-                {
-                    if (progress != null) progress("正在删除: " + it.Display);
-                    try
-                    {
-                        switch (kind)
-                        {
-                            case LeftKind.Service:
-                                Force.StopService(it.FsPath);  // 停止；停不下来就按 PID 结束其进程
-                                Util.RunWait("sc.exe", "delete \"" + it.FsPath + "\"", true);
-                                if (Force.ServiceExists(it.FsPath)) r.Failed.Add(it.Display + "  （服务仍在，可能重启后才会消失）");
-                                else r.Done++;
-                                break;
-                            case LeftKind.Task:
-                                if (Util.RunWait("schtasks.exe", "/delete /tn \"" + it.FsPath + "\" /f", true) != 0) r.Failed.Add(it.Display);
-                                else r.Done++;
-                                break;
-                            case LeftKind.RegValue:
-                                using (var bk = OpenHive(it.Hive))
-                                {
-                                    using (var k = bk.OpenSubKey(it.KeyPath, true))
-                                        if (k != null) k.DeleteValue(it.ValueName, false);
-                                    CleanupEmpty(bk, it.KeyPath);
-                                }
-                                r.Done++;
-                                break;
-                            case LeftKind.RegKey:
-                                using (var bk = OpenHive(it.Hive))
-                                {
-                                    try { bk.DeleteSubKeyTree(it.KeyPath, false); }
-                                    catch (UnauthorizedAccessException)
-                                    {
-                                        // 受保护的项（拒绝型 ACL）：夺取所有权后重试
-                                        Force.GrantKey(bk, it.Hive == "HKLM", it.KeyPath);
-                                        bk.DeleteSubKeyTree(it.KeyPath, false);
-                                    }
-                                }
-                                r.Done++;
-                                break;
-                            default:
-                                if (!Util.IsSafePath(it.FsPath)) { r.Failed.Add(it.FsPath + "  （受保护的路径，已跳过）"); break; }
-                                if (it.Kind == LeftKind.Dir)
-                                {
-                                    // 删除前再检查一次：平台目录、装着别的程序的目录一律不动
-                                    string why;
-                                    if (Guard.CheckWholeDir(it.FsPath, it.App, out why) == 2) { r.Failed.Add(it.FsPath + "  （" + why + "，已跳过）"); break; }
-                                }
-                                long sz = it.Size >= 0 ? it.Size : (it.Kind == LeftKind.Dir ? Util.DirSize(it.FsPath, CancellationToken.None) : 0);
-                                // 先移入隔离区（同盘改名，可恢复）；移不动（被占用）的小项目才直接删除
-                                if (q.Move(it.FsPath, sz)) { r.Done++; break; }
-                                if (sz > (2L << 30)) { r.Failed.Add(it.FsPath + "  （无法移入隔离区，体积较大，为安全起见未删除）"); break; }
-                                int before = r.Failed.Count;
-                                r.Freed += Util.DeleteTree(it.FsPath, r.Failed, true);
-                                if (r.Failed.Count == before) r.Done++;
-                                break;
-                        }
-                    }
-                    catch (Exception ex)
-                    {
-                        r.Failed.Add(it.Display + "  （" + ex.Message.Trim() + "）");
-                    }
-                }
-            }
-            q.Finish(r.BackupFile);
-            r.Quarantined = q.Moved;
-            r.QuarantinedCount = q.Count;
+            foreach (string f in Trace.ExeNames) AddPrefetch(f, r);
             return r;
+        }
+
+        void AddPrefetch(string exe, List<LeftoverItem> to)
+        {
+            // 只清理名称足够独特的程序，避免把 setup.exe 之类的共用记录算进来
+            if (Blacklist.Contains(Path.GetFileNameWithoutExtension(exe)) || exe.Length < 9 || Regex.IsMatch(exe, "^(unins|setup|install|update)", RegexOptions.IgnoreCase)) return;
+            string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Prefetch");
+            try
+            {
+                if (!Directory.Exists(dir)) return;
+                foreach (string f in Directory.GetFiles(dir, exe + "-*.pf"))
+                    to.Add(new LeftoverItem { Kind = LeftKind.File, FsPath = f, SysFile = true, App = app, Size = new FileInfo(f).Length, Detail = "Windows 记下的运行痕迹" });
+            }
+            catch { }
         }
     }
 }

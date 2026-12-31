@@ -134,7 +134,7 @@ namespace GeekCleaner
             {
                 LoadApps();
                 if (ShotDir != null) RunShots();
-                else Task.Run(() => { try { Quarantine.PurgeExpired(); } catch { } }); // 隔离区里超过保留期的内容
+                else { Task.Run(() => { try { Quarantine.PurgeExpired(); } catch { } }); ReportRecheck(); } // 隔离区里超过保留期的内容
             };
         }
 
@@ -582,7 +582,7 @@ namespace GeekCleaner
             if (MessageBox.Show(this, "只删除 “" + a.Name + "” 在“已安装程序”列表中的注册表条目（会先备份），不删除任何文件。继续吗？",
                     "移除条目", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
             var items = new List<LeftoverItem> { new LeftoverItem { Kind = LeftKind.RegKey, Hive = a.RegHive, KeyPath = a.RegPath } };
-            var r = await Task.Run(() => LeftoverScanner.Delete(items, a.Name, null));
+            var r = await Task.Run(() => Remover.Delete(items, a.Name, null, CancellationToken.None));
             if (r.Failed.Count > 0) MessageBox.Show(this, string.Join("\r\n", r.Failed), "删除失败");
             LoadApps();
         }
@@ -654,6 +654,8 @@ namespace GeekCleaner
             if (MessageBox.Show(this, msg + "\r\n\r\n继续吗？", force ? "强制删除" : "卸载", MessageBoxButtons.YesNo, MessageBoxIcon.Question,
                     MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
 
+            if (!ConfirmPlatforms(normal)) return;
+
             // ---- 商店应用：直接交给系统卸载 ----
             var problems = new List<string>();
             for (int i = 0; i < store.Count; i++)
@@ -674,6 +676,14 @@ namespace GeekCleaner
 
             // 卸载前先记录信息（卸载后注册表项就没了）
             var jobs = normal.Select(a => Tuple.Create(a, new LeftoverScanner(a))).ToList();
+            SetBusy(true, "正在查找隐藏组件…");
+            try
+            {
+                CancellationToken tp = cts.Token;
+                foreach (var j in jobs) await Task.Run(() => j.Item2.Prepare(Report, tp));
+            }
+            catch (OperationCanceledException) { SetBusy(false, "已取消。"); return; }
+            SetBusy(false, "");
 
             if (!force)
             {
@@ -736,25 +746,74 @@ namespace GeekCleaner
                 LoadApps();
                 return;
             }
+            bool toQuarantine;
             using (var f = new LeftoverForm(title, found, blocked))
             {
                 if (f.ShowDialog(this) != DialogResult.OK) { LoadApps(); return; }
                 var sel = f.Selected;
-                SetBusy(true, "正在清除残留…");
-                var r = await Task.Run(() => LeftoverScanner.Delete(sel, title, Report));
+                SetBusy(true, "正在清除…");
+                CancellationToken tk = cts.Token;
+                var r = await Task.Run(() => Remover.Delete(sel, title, Report, tk));
+
+                // 清完重新扫一遍：结论以复查为准，不以“删除命令执行过”为准
+                var chosen = new HashSet<string>(sel.Select(i => i.Display), StringComparer.OrdinalIgnoreCase);
+                var before = new HashSet<string>(found.Select(i => i.Display), StringComparer.OrdinalIgnoreCase);
+                var left = new List<LeftoverItem>();
+                int kept = found.Count - sel.Count;
+                if (!r.Canceled)
+                {
+                    SetBusy(true, "正在复查…");
+                    try
+                    {
+                        CancellationToken tk2 = cts.Token;
+                        foreach (var job in jobs)
+                        {
+                            var again = await Task.Run(() => job.Item2.Scan(s => Report("复查：" + s), tk2));
+                            left.AddRange(again.Where(i => chosen.Contains(i.Display) || !before.Contains(i.Display)));
+                        }
+                    }
+                    catch (OperationCanceledException) { r.Canceled = true; }
+                    catch (Exception ex) { problems.Add("复查没有完成：" + ex.Message); }
+                }
                 SetBusy(false, "清除完成。");
-                r.Failed.InsertRange(0, problems);
-                string text = "已清除 " + r.Done + " 个项目" + (r.Freed > 0 ? "，直接释放 " + Util.FormatSize(r.Freed) : "") + "。";
-                if (r.QuarantinedCount > 0)
-                    text += "\r\n\r\n" + r.QuarantinedCount + " 个文件 / 文件夹（" + Util.FormatSize(r.Quarantined) + "）已移入隔离区，" + Quarantine.RetainDays +
-                            " 天后自动永久删除；在此之前可在「隔离区」里一键恢复，或立即清空以释放空间。";
-                if (r.BackupFile != null) text += "\r\n\r\n注册表备份: " + r.BackupFile;
-                if (r.Failed.Count > 0)
-                    text += "\r\n\r\n以下 " + r.Failed.Count + " 项未能立即处理:\r\n" + string.Join("\r\n", r.Failed.Take(15)) +
-                            (r.Failed.Count > 15 ? "\r\n…" : "");
-                MessageBox.Show(this, text, "清除结果", MessageBoxButtons.OK, r.Failed.Count > 0 ? MessageBoxIcon.Warning : MessageBoxIcon.Information);
+                left = left.GroupBy(i => i.Display, StringComparer.OrdinalIgnoreCase).Select(g => g.First()).ToList();
+                Remover.RememberPending(title, left);
+                var rows = left.Select(i => new[] { i.Display, r.Reasons.ContainsKey(i.Display) ? r.Reasons[i.Display] : chosen.Contains(i.Display) ? "清除后又出现了，可能有组件在恢复它；请重启后再清一次" : "清除过程中新出现的，请再清除一次" }).ToList();
+                // 复查扫不到、但清除时报告过问题的，也如实列出
+                foreach (var kv in r.Reasons) if (!left.Any(i => i.Display == kv.Key)) rows.Add(new[] { kv.Key, kv.Value });
+                rows.AddRange(problems.Select(p => new[] { p, "" }));
+                using (var rf = new ResultForm(title, r, rows, kept)) { rf.ShowDialog(this); toQuarantine = rf.OpenQuarantine; }
             }
             LoadApps();
+            if (toQuarantine) ShowQuarantine();
+        }
+
+        /// <summary>游戏平台：卸载前列出它管理的游戏。返回 false 表示用户取消。</summary>
+        bool ConfirmPlatforms(List<AppEntry> all)
+        {
+            foreach (var a in all)
+            {
+                bool steam = string.Equals(LeftoverScanner.CleanName(a.Name), "Steam", StringComparison.OrdinalIgnoreCase);
+                if (!steam && (a.InstallLocation == null || !Guard.IsLauncherRoot(a.InstallLocation))) continue;
+                var games = apps.Where(g => g != a && ((steam && g.Launcher == "Steam") || (a.InstallLocation != null && g.InstallLocation != null && Util.IsUnder(g.InstallLocation, a.InstallLocation)))).ToList();
+                if (games.Count == 0) continue;
+                long size = games.Sum(g => Math.Max(0, g.Size));
+                if (MessageBox.Show(this, "「" + a.Name + "」管理着 " + games.Count + " 个游戏，共 " + Util.FormatSize(size) + "：\r\n\r\n" + NameList(games.OrderByDescending(g => g.Size)) +
+                        "\r\n\r\n卸载它之后，这些游戏将无法启动；它自带的卸载程序还可能把游戏一起删掉。\r\n\r\n仍然继续吗？",
+                        "这是一个游戏平台", MessageBoxButtons.YesNo, MessageBoxIcon.Exclamation, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return false;
+            }
+            return true;
+        }
+
+        /// <summary>上次清除有项目要等重启：重启后第一次打开时报告结果。</summary>
+        async void ReportRecheck()
+        {
+            string name = "";
+            var left = await Task.Run(() => Remover.Recheck(out name));
+            if (left == null) return;
+            if (left.Count == 0) status.Text = "重启后复查：" + name + " 已清干净。";
+            else MessageBox.Show(this, name + " 重启后还剩 " + left.Count + " 项：\r\n\r\n" + string.Join("\r\n", left.Take(12)) +
+                "\r\n\r\n它们可能受驱动级保护。可以进入 Windows 安全模式后再用 GeekCleaner 清除一次。", "重启后复查", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
 
         void ShowQuarantine()
@@ -861,8 +920,12 @@ namespace GeekCleaner
                 int i = catList.IndexFromPoint(e.Location);
                 if (i < 0 || e.X > S(46) || isBusy) return;
                 var c = (JunkCategory)catList.Items[i];
-                bool all = c.Items.All(it => it.Checked);
-                foreach (var it in c.Items) it.Checked = !all;
+                // 整类勾选时跳过「自行判断」的项目（大文件类除外，它全是），避免一次点选带上拿不准的文件
+                var pick = c.Items.Where(it => it.Level < 3).ToList();
+                if (pick.Count == 0) pick = c.Items;
+                bool all = pick.All(it => it.Checked);
+                if (all || c.Items.Any(it => it.Checked && !pick.Contains(it))) foreach (var it in c.Items) it.Checked = false;
+                else foreach (var it in pick) it.Checked = true;
                 JunkChanged();
             };
 
@@ -1000,12 +1063,7 @@ namespace GeekCleaner
         void ShowCategory(JunkCategory c)
         {
             curCat = c;
-            try
-            {
-                fileList.SelectedIndices.Clear();
-                fileList.VirtualListSize = c == null ? 0 : c.Items.Count;
-            }
-            catch { }
+            fileList.SetCount(c == null ? 0 : c.Items.Count);
             fileList.Fit();
             fileList.Invalidate();
         }
@@ -1085,11 +1143,13 @@ namespace GeekCleaner
             var names = junk.Where(c => c.Items.Any(i => i.Checked))
                             .Select(c => "  • " + c.Name + "（" + c.Items.Count(i => i.Checked) + " 项，" + Util.FormatSize(c.Items.Where(i => i.Checked).Sum(i => i.Size)) + "）");
             int risky = junk.Sum(c => c.Items.Count(i => i.Checked && i.Level == 3));
-            long qsize = junk.Sum(c => c.Items.Where(i => i.Checked && i.Risk >= 2 && !i.NoQuarantine).Sum(i => i.Size));
-            string msg = "即将清理以下文件，共 " + n + " 项，" + Util.FormatSize(size) + "：\r\n\r\n" + string.Join("\r\n", names) +
-                         (risky > 0 ? "\r\n\r\n注意：其中有 " + risky + " 项属于「自行判断」级别，请确认你确实不再需要它们。" : "") +
-                         (qsize > 0 ? "\r\n\r\n需要确认类的项目（" + Util.FormatSize(qsize) + "）会先移入隔离区，" + Quarantine.RetainDays + " 天内可恢复；其余的临时文件、缓存直接永久删除。"
-                                    : "\r\n\r\n这些都是临时文件和缓存，将直接永久删除。") +
+            var qs = junk.SelectMany(c => c.Items).Where(i => i.Checked && i.Risk >= 2 && !i.NoQuarantine).OrderByDescending(i => i.Size).ToList();
+            var gone = junk.Where(c => c.Items.Any(i => i.Checked && (i.Risk < 2 || i.NoQuarantine))).Select(c => c.Name).ToList();
+            string msg = "清理 " + n + " 项，共 " + Util.FormatSize(size) + "：\r\n\r\n" + string.Join("\r\n", names) +
+                         (risky > 0 ? "\r\n\r\n⚠ 其中 " + risky + " 项重要性无法判断，请确认不再需要。" : "") +
+                         (qs.Count > 0 ? "\r\n\r\n先移入隔离区、" + Quarantine.RetainDays + " 天内可恢复（" + Util.FormatSize(qs.Sum(i => i.Size)) + "）：\r\n" +
+                             string.Join("\r\n", qs.Take(5).Select(i => "  • " + Path.GetFileName(i.FsPath) + "（" + Util.FormatSize(i.Size) + "）")) + (qs.Count > 5 ? "\r\n  … 另外 " + (qs.Count - 5) + " 个" : "") : "") +
+                         (gone.Count > 0 ? "\r\n\r\n永久删除、不能恢复：" + string.Join("、", gone) : "") +
                          "\r\n\r\n确认清理吗？";
             if (MessageBox.Show(this, msg, "确认清理", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
 
@@ -1255,7 +1315,7 @@ namespace GeekCleaner
         void ShowDiskMode(int mode)
         {
             diskMode = mode;
-            try { diskList.SelectedIndices.Clear(); diskList.VirtualListSize = 0; } catch { }
+            diskList.SetCount(0);
             diskList.FillColumn = -1;
             diskList.Columns.Clear();
             if (mode == 0)
@@ -1289,7 +1349,7 @@ namespace GeekCleaner
             diskList.FillColumn = 0;
             int n = mode == 3 ? suggestions.Count : disk == null ? 0 : mode == 0 ? disk.Folders.Count : mode == 1 ? disk.Big.Count : disk.ExtList.Count;
             diskList.EmptyText = mode == 3 && disk != null ? "没有需要清理的内容" : "分析完成后，这里会列出清理建议、占用空间最多的文件夹、文件和文件类型";
-            try { diskList.VirtualListSize = n; } catch { }
+            diskList.SetCount(n);
             diskList.Fit();
             diskList.Invalidate();
         }

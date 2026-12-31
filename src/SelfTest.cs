@@ -16,19 +16,30 @@ namespace GeekCleaner
     {
         static StringBuilder log;
         static int fails;
+        static string outFile;
+        static System.Diagnostics.Stopwatch clock;
+
+        // 边跑边写：中途卡住也能看到停在哪一步
+        static void Line(string s)
+        {
+            log.AppendLine(s + (clock == null ? "" : "   @" + clock.Elapsed.TotalSeconds.ToString("0") + "s"));
+            if (outFile != null) File.WriteAllText(outFile, log.ToString(), Encoding.UTF8);
+        }
 
         static void Check(bool ok, string what)
         {
-            log.AppendLine((ok ? "[PASS] " : "[FAIL] ") + what);
+            Line((ok ? "[PASS] " : "[FAIL] ") + what);
             if (!ok) fails++;
         }
 
-        static void Info(string s) { log.AppendLine("       " + s); }
+        static void Info(string s) { Line("       " + s); }
 
         public static int Run(string reportPath)
         {
             log = new StringBuilder();
             fails = 0;
+            outFile = reportPath;
+            clock = System.Diagnostics.Stopwatch.StartNew();
             log.AppendLine("GeekCleaner self-test  " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
             try { Body(reportPath); }
             catch (Exception ex) { fails++; log.AppendLine("[FAIL] 异常: " + ex); }
@@ -125,10 +136,33 @@ namespace GeekCleaner
                 var sc2 = new LeftoverScanner(real);
                 var it2 = sc2.Scan(null, CancellationToken.None);
                 var d2 = it2.Where(i => i.Kind == LeftKind.Dir).ToList();
+                Info("扫描用时: " + sc2.Timing);
                 Info("真实游戏「" + real.Name + "」残留: " + it2.Count + " 项，其中文件夹 " + d2.Count + " 个");
                 foreach (var d in d2) Info("  " + d.FsPath + " " + Util.FormatSize(d.Size));
                 Check(d2.All(d => !roots.Any(r => Util.IsUnder(r, d.FsPath))), "真实 Steam 游戏的残留里没有平台目录");
             }
+
+            // ---- 5b. 顺藤摸瓜（只读）：对本机全部程序跑一遍，不能把别的程序或 Windows 自己的文件算进来 ----
+            int hidden = 0, bad = 0;
+            var swT = System.Diagnostics.Stopwatch.StartNew();
+            var traced = apps.Where(x => x.InstallLocation != null && x.Kind != AppKind.Store).Select(x => new { a = x, ts = new LeftoverScanner(x) }).ToList();
+            System.Threading.Tasks.Parallel.ForEach(traced, new System.Threading.Tasks.ParallelOptions { MaxDegreeOfParallelism = 4 }, x => x.ts.Prepare(null, CancellationToken.None));
+            Info("追查 " + traced.Count + " 个程序用时 " + swT.Elapsed.TotalSeconds.ToString("0.0") + " 秒");
+            foreach (var pair in traced)
+            {
+                var a = pair.a;
+                var ts = pair.ts;
+                foreach (string o in ts.Trace.Owned.Skip(1))
+                {
+                    hidden++;
+                    Info("  「" + a.Name + "」→ " + o + "  [" + ts.Trace.Why[o] + "]");
+                    if (apps.Any(x => x != a && x.InstallLocation != null && (Util.IsUnder(o, x.InstallLocation) || Util.IsUnder(x.InstallLocation, o)))) bad++;
+                    else if (Util.IsUnder(o, Environment.GetFolderPath(Environment.SpecialFolder.Windows)) && Sys.IsSigned(o)) bad++;
+                }
+                foreach (var w in ts.Trace.Weak) Info("  「" + a.Name + "」? " + w.Key + "  [" + w.Value + "]");
+            }
+            Info("本机全部程序共追查到 " + hidden + " 个外部组件");
+            Check(bad == 0, "追查结果里没有其他程序或 Windows 签名文件");
 
             // ---- 6. 垃圾甄别（D 盘，只读） ----
             string dDrive = Util.FixedDrives().FirstOrDefault(x => x.StartsWith("D", StringComparison.OrdinalIgnoreCase));
@@ -196,7 +230,7 @@ namespace GeekCleaner
             Check(batch != null && batch.Entries.Count == 2, "隔离区能列出这一批（2 项）");
             if (batch != null)
             {
-                var failed = Quarantine.Restore(batch, false);
+                var failed = Quarantine.Restore(batch, false, null);
                 Check(failed.Count == 0 && File.Exists(Path.Combine(baseDir, "victim", "sub", "a.txt")) && File.Exists(Path.Combine(baseDir, "single.txt")), "恢复到原位置");
                 Check(!Quarantine.List().Any(b => b.Name == batch.Name), "恢复后批次被清掉");
             }

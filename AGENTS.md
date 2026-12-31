@@ -22,12 +22,14 @@ Guidance for AI coding agents (and humans) picking up this project.
 This program deletes files and registry keys with administrator rights. Keep these invariants:
 
 - Nothing is deleted without the user confirming a visible list.
-- Any path removed as a whole directory must pass `Util.IsSafePath` (drive roots, Windows, Program Files, the user profile and their parents) **and** `Guard.CheckWholeDir` (Steam libraries and their `steamapps`/`common`/`userdata`/`config`, other launcher roots, directories containing those, directories containing another program's install dir). `LeftoverScanner.Delete` re-checks right before acting.
+- Any path removed as a whole directory must pass `Util.IsSafePath` (drive roots, Windows, Program Files, the user profile and their parents) **and** `Guard.CheckWholeDir` (Steam libraries and their `steamapps`/`common`/`userdata`/`config`, other launcher roots, directories containing those, directories containing another program's install dir). `Remover` re-checks right before acting.
 - **Never take an install directory from the uninstaller's location without `Guard.NameLike` and `Guard.IsHostedUninstall`.** Steam games are located only via `appmanifest_<id>.acf` (`AppScanner.ResolveSteam`). This is the 2026-12-05 bug that deleted a whole Steam library (see the 0.6 changelog).
 - Registry values, services, firewall rules, tasks and shortcuts are matched by path only when the install directory is trusted (`instSure`).
 - Path matching uses `Util.ContainsPath`, which requires a path boundary after the match so `C:\App` does not match `C:\App2`.
-- Registry keys/values are exported to `Backups\*.reg` before deletion (`LeftoverScanner.Backup`). `Backups\` is git-ignored: never commit it.
-- Files and folders are moved to the same-volume quarantine (`Quarantine.Session`, `X:\GeekCleaner.Quarantine\`, 7 days) instead of being deleted; only items that cannot be moved and are ≤ 2 GB fall back to `Util.DeleteTree`. Junk cleaning quarantines risk ≥ 2 items.
+- Everything is backed up before deletion (`Remover.Backup`, into the quarantine batch's `_meta\`); **an item whose backup fails must not be deleted**. Older `.reg` backups are in `Backups\` (git-ignored: never commit it).
+- **Tracing evidence** (`Tracer.Score`): never count "what started it", never accept a file of another known program or a signed file in the Windows directory, keep the 3-point threshold and the cap. Files inside the Windows directory are only ever single unsigned files (`SysFile`), re-checked before removal.
+- Never kill a process that lives in the Windows directory (shared `svchost`).
+- Files and folders are moved to the same-volume quarantine (`Quarantine.Session`, `X:\GeekCleaner.Quarantine\`, 7 days) instead of being deleted; locked items are moved at reboot (`Session.MovePieces`), never deleted directly. Junk cleaning quarantines risk ≥ 2 items and skips them if that fails.
 - Large (≥ 20 GB), name-mismatched (≥ 2 GB) and inferred-install-dir leftovers start unticked with a "please confirm" note.
 - Junk items whose importance cannot be judged (`Risk == 3`, e.g. large files) are capped at the lowest priority level and are never selected by the one-click buttons.
 - The force-delete helpers in `Force.cs` (take-ownership, ACL reset, process/service kill, reboot-delete) only ever run on paths the user ticked in a confirmation list.
@@ -65,7 +67,9 @@ Both outputs contain the machine's real program names and paths: **never commit 
 | `src/Quarantine.cs` | `Quarantine` — move-to-quarantine sessions, list, restore (with `reg import`), purge, purge expired |
 | `src/Knowledge.cs` | `Knowledge` — rule table for category / main function / importance floor; `Classify`, `Rate` |
 | `src/Apps.cs` | `AppEntry`, `AppScanner` (registry / portable / Store, `ResolveSteam`, safe `GuessLocation`, `ValidateGuesses`, `Enrich`, Prefetch), `Usage` (UserAssist) |
-| `src/Leftovers.cs` | `LeftoverScanner` — registry walk, services, firewall, tasks, files; guard checks; backup and quarantine |
+| `src/Traces.cs` | `Tracer` — finds hidden components by scored evidence; `Sys` — signatures, autostart targets, proxy, shortcuts, certificates, WMI, fast registry reads |
+| `src/Leftovers.cs` | `LeftoverScanner` — registry walk, services, firewall, tasks, components, system changes, files; guard checks |
+| `src/Remove.cs` | `Remover` — back up, stop, remove, re-check after reboot |
 | `src/Junk.cs` | `JunkScanner` — categories, location-aware full-drive walk, scoring with reasons, cleaning |
 | `src/Analyze.cs` | `DiskAnalyzer` (read-only stats, `DiskStats.Combine` for several disks), `Advisor` (cleanup suggestions), `AnalysisView` (donut) |
 | `src/Theme.cs` | colours, fonts, `Logo` (vector icon), custom controls (`Btn`, `Chip`, `SearchBox`, `Sidebar`, `DarkList`, …) |

@@ -14,6 +14,7 @@ namespace GeekCleaner
         public DateTime Created;
         public List<string> Dirs = new List<string>();          // 每个磁盘上的批次目录
         public List<string[]> Entries = new List<string[]>();   // { 批次目录, 编号, 原路径 }
+        public List<string[]> Actions = new List<string[]>();   // { 批次目录, 类型, 参数1, 参数2, 备份文件 }：注册表、任务、hosts 等改动的备份
         public long Size;
         public int AgeDays { get { return Math.Max(0, (int)(DateTime.Now - Created).TotalDays); } }
     }
@@ -49,6 +50,8 @@ namespace GeekCleaner
             readonly Dictionary<string, string> batchDirs = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             readonly Dictionary<string, StringBuilder> manifests = new Dictionary<string, StringBuilder>(StringComparer.OrdinalIgnoreCase);
             int seq;
+            string metaBatch;
+            readonly List<string[]> acts = new List<string[]>();
             public long Moved;
             public int Count;
 
@@ -113,6 +116,72 @@ namespace GeekCleaner
                 return false;
             }
 
+            /// <summary>
+            /// 整个文件夹移不动时逐个移：能移的立刻移入隔离区，被占用的登记到“重启时移入隔离区”，照样可以恢复。
+            /// </summary>
+            public void MovePieces(string path, ref int pending, ref int stuck)
+            {
+                bool link = false;
+                try { link = (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0; } catch { }
+                if (Directory.Exists(path) && !link)
+                {
+                    string[] kids;
+                    try { kids = Directory.GetFileSystemEntries(path); } catch { stuck++; return; }
+                    int p0 = pending, s0 = stuck;
+                    foreach (string k in kids)
+                    {
+                        long sz = 0;
+                        try { sz = Directory.Exists(k) ? Util.DirSize(k, System.Threading.CancellationToken.None) : new FileInfo(k).Length; } catch { }
+                        if (!Move(k, sz)) MovePieces(k, ref pending, ref stuck);
+                    }
+                    if (stuck > s0) return;
+                    // 只删空文件夹；里面还有等待重启的文件时，把它也排在后面
+                    try { if (pending == p0) { Directory.Delete(path, false); return; } } catch { }
+                    if (!Native.MoveFileEx(path, null, 4)) stuck++;
+                    else if (pending == p0) pending++;
+                    return;
+                }
+                if (!File.Exists(path) && !link) return;
+                try
+                {
+                    string bd = BatchDir(path), id = (++seq).ToString("0000");
+                    if (!Native.MoveFileEx(path, Path.Combine(bd, id), 4)) { stuck++; return; }
+                    manifests[bd].Append(id).Append('\t').Append(path).Append("\r\n");
+                    WriteManifest(bd);
+                    pending++;
+                }
+                catch { stuck++; }
+            }
+
+            /// <summary>放备份的目录（在系统盘的批次目录里）。</summary>
+            public string Meta()
+            {
+                if (metaBatch == null) metaBatch = BatchDir(Environment.GetFolderPath(Environment.SpecialFolder.Windows));
+                string m = Path.Combine(metaBatch, "_meta");
+                if (!Directory.Exists(m)) Directory.CreateDirectory(m);
+                return m;
+            }
+
+            public string NewMeta(string ext) { return Path.Combine(Meta(), (++seq).ToString("0000") + "." + ext); }
+
+            /// <summary>登记一份备份：type 是 reg / task / mod / cert / wmi，恢复时按类型处理。</summary>
+            public void Act(string type, string a, string b, string file)
+            {
+                acts.Add(new[] { type, a, b, Path.GetFileName(file) });
+                File.WriteAllText(Path.Combine(Meta(), "actions.txt"), string.Join("\r\n", acts.Select(x => string.Join("\t", x))), Encoding.UTF8);
+            }
+
+            public bool HasAct(string type, string a) { return acts.Any(x => x[0] == type && string.Equals(x[1], a, StringComparison.OrdinalIgnoreCase)); }
+
+            /// <summary>还没有移动任何文件时放弃这个批次。</summary>
+            public void Discard()
+            {
+                if (Count > 0) { Finish(null); return; }
+                var b = new QBatch();
+                b.Dirs.AddRange(batchDirs.Values);
+                Purge(b, null);
+            }
+
             void WriteManifest(string bd)
             {
                 File.WriteAllText(Path.Combine(bd, "manifest.txt"), manifests[bd].ToString(), Encoding.UTF8);
@@ -174,6 +243,13 @@ namespace GeekCleaner
                                 int tab = line.IndexOf('\t');
                                 if (tab > 0) b.Entries.Add(new[] { bd, line.Substring(0, tab), line.Substring(tab + 1) });
                             }
+                        string act = Path.Combine(bd, "_meta", "actions.txt");
+                        if (File.Exists(act))
+                            foreach (string line in File.ReadAllLines(act, Encoding.UTF8))
+                            {
+                                string[] p = line.Split('\t');
+                                if (p.Length == 4) b.Actions.Add(new[] { bd, p[0], p[1], p[2], Path.Combine(bd, "_meta", Path.GetFileName(p[3])) });
+                            }
                     }
                     catch { }
                 }
@@ -184,29 +260,71 @@ namespace GeekCleaner
             return map.Values.OrderByDescending(b => b.Created).ToList();
         }
 
-        /// <summary>恢复一批到原位置；原位置已有同名内容的跳过。返回未能恢复的说明。</summary>
-        public static List<string> Restore(QBatch b, bool importReg)
+        /// <summary>
+        /// 恢复到原位置；原位置已有同名内容的跳过。only 不为 null 时只恢复这几个文件（单项恢复，不动注册表）。
+        /// 返回未能恢复的说明。
+        /// </summary>
+        public static List<string> Restore(QBatch b, bool importReg, ICollection<string[]> only)
         {
             var failed = new List<string>();
+            var done = new List<string[]>();
             foreach (var e in b.Entries)
             {
+                if (only != null && !only.Contains(e)) continue;
                 string src = Path.Combine(e[0], e[1]), dst = e[2];
                 try
                 {
-                    if (!File.Exists(src) && !Directory.Exists(src)) continue;
+                    if (!File.Exists(src) && !Directory.Exists(src))
+                    {
+                        // 登记了“重启后移走”但还没重启：文件仍在原处
+                        if (File.Exists(dst) || Directory.Exists(dst)) failed.Add(dst + "  （正等待重启时移走，请重启后再恢复）");
+                        else done.Add(e);
+                        continue;
+                    }
                     if (File.Exists(dst) || Directory.Exists(dst)) { failed.Add(dst + "  （原位置已存在同名内容，未覆盖）"); continue; }
                     string parent = Path.GetDirectoryName(dst);
                     if (parent != null) Directory.CreateDirectory(parent);
                     if (Directory.Exists(src)) Directory.Move(src, dst); else File.Move(src, dst);
+                    done.Add(e);
                 }
                 catch (Exception ex) { failed.Add(dst + "  （" + ex.Message.Trim() + "）"); }
             }
-            if (importReg && b.RegBackup != null && File.Exists(b.RegBackup))
+            if (only != null)
             {
-                if (Util.RunWait("reg.exe", "import \"" + b.RegBackup + "\"", true) != 0) failed.Add("注册表备份导入失败: " + b.RegBackup);
+                foreach (var e in done) b.Entries.Remove(e);
+                foreach (string bd in done.Select(e => e[0]).Distinct().ToList())
+                    try { File.WriteAllText(Path.Combine(bd, "manifest.txt"), string.Concat(b.Entries.Where(e => e[0] == bd).Select(e => e[1] + "\t" + e[2] + "\r\n")), Encoding.UTF8); } catch { }
+                if (b.Entries.Count == 0 && b.Actions.Count == 0 && b.RegBackup == null) Purge(b, null);
+                return failed;
+            }
+            if (importReg)
+            {
+                if (b.RegBackup != null && File.Exists(b.RegBackup) && Util.RunWait("reg.exe", "import \"" + b.RegBackup + "\"", true) != 0)
+                    failed.Add("注册表备份导入失败: " + b.RegBackup);
+                foreach (var a in b.Actions)
+                {
+                    string err;
+                    try { err = Undo(a); } catch (Exception ex) { err = ex.Message.Trim(); }
+                    if (err != null) failed.Add((a[2].Length > 0 ? a[2] : "注册表") + "  （" + err + "）");
+                }
             }
             if (failed.Count == 0) Purge(b, null);
             return failed;
+        }
+
+        static string Undo(string[] a)
+        {
+            string file = a[4];
+            if (!File.Exists(file)) return "备份文件不见了";
+            switch (a[1])
+            {
+                case "reg": return Util.RunWait("reg.exe", "import \"" + file + "\"", true) == 0 ? null : "注册表导入失败";
+                case "task": return Util.RunWait("schtasks.exe", "/create /tn \"" + a[2] + "\" /xml \"" + file + "\" /f", true) == 0 ? null : "计划任务恢复失败";
+                case "wmi": return Util.RunWait("mofcomp.exe", "\"" + file + "\"", true) == 0 ? null : "WMI 恢复失败";
+                case "cert": Sys.SetCert(a[2], File.ReadAllBytes(file), true); return null;
+                case "mod": File.Copy(file, a[2], true); return null;
+                default: return "不认识的备份类型";
+            }
         }
 
         /// <summary>永久删除一批。</summary>
@@ -232,6 +350,14 @@ namespace GeekCleaner
                 }
                 catch { }
             }
+            return freed;
+        }
+
+        /// <summary>永久抹除：连同旧版本存放在 Backups 里的注册表备份一起删除，不留可恢复的内容。</summary>
+        public static long Erase(QBatch b)
+        {
+            long freed = Purge(b, null);
+            try { if (b.RegBackup != null && Util.IsUnder(b.RegBackup, Util.Norm(Util.BackupRoot)) && File.Exists(b.RegBackup)) File.Delete(b.RegBackup); } catch { }
             return freed;
         }
 

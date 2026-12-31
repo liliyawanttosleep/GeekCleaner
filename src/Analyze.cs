@@ -304,7 +304,7 @@ namespace GeekCleaner
                 list.Add(new Suggestion
                 {
                     Title = "清理「" + c.Name + "」 " + c.Items.Count + " 项",
-                    Detail = c.Hint + (c.Risk >= 2 ? "。清理时会先移入隔离区，" + Quarantine.RetainDays + " 天内可恢复。" : "。"),
+                    Detail = c.Hint + (c.NoQuarantine ? "。清理后不能恢复。" : c.Risk >= 2 ? "。清理时先移入隔离区，" + Quarantine.RetainDays + " 天内可恢复。" : "。"),
                     Size = lvl <= 1 ? Math.Max(safe, c.Items.Where(i => i.Risk <= c.Risk).Sum(i => i.Size)) : c.Total,
                     Level = lvl, Kind = 0, Ref = c, ActionText = "双击：去勾选清理"
                 });

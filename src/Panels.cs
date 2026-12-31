@@ -149,7 +149,7 @@ namespace GeekCleaner
 
             var foot = new Panel { Dock = DockStyle.Bottom, Height = Theme.S(64), BackColor = Theme.Bg };
             var bRestore = new Btn("恢复所选", null, 1);
-            var bPurge = new Btn("永久删除所选", null, 2);
+            var bPurge = new Btn("永久抹除所选", null, 2);
             var bOpen = new Btn("打开文件夹", null, 0);
             var bClose = new Btn("关闭", null, 0);
             int y = Theme.S(15);
@@ -159,7 +159,7 @@ namespace GeekCleaner
             sum.AutoSize = false;
             sum.AutoEllipsis = true;
             sum.ForeColor = Theme.Sub;
-            sum.SetBounds(bOpen.Right + Theme.S(16), y + Theme.S(8), Theme.S(380), Theme.S(22));
+            sum.SetBounds(bOpen.Right + Theme.S(16), y + Theme.S(8), foot.Width - bClose.Width - Theme.S(48) - bOpen.Right, Theme.S(22));
             sum.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
             bClose.Location = new Point(foot.Width - bClose.Width - Theme.S(24), y);
             bClose.Anchor = AnchorStyles.Top | AnchorStyles.Right;
@@ -179,9 +179,10 @@ namespace GeekCleaner
                 if (MessageBox.Show(this, "把选中的 " + s.Count + " 批内容恢复到原来的位置，并导入当时的注册表备份？", "恢复",
                         MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
                 busy = true; sum.Text = "正在恢复…";
-                var failed = await Task.Run(() => s.SelectMany(b => Quarantine.Restore(b, true)).ToList());
+                var failed = await Task.Run(() => s.SelectMany(b => Quarantine.Restore(b, true, null)).ToList());
                 busy = false;
-                MessageBox.Show(this, failed.Count == 0 ? "已恢复。" : "部分未能恢复：\r\n" + string.Join("\r\n", failed.Take(15)), "恢复结果");
+                bool svc = s.Any(b => b.Actions.Any(a => a[1] == "reg"));
+                MessageBox.Show(this, failed.Count == 0 ? "已恢复。" + (svc ? "\r\n如果其中有系统服务，重启后生效。" : "") : "部分未能恢复：\r\n" + string.Join("\r\n", failed.Take(15)), "恢复结果");
                 Reload();
             };
             bPurge.Click += async delegate
@@ -189,10 +190,10 @@ namespace GeekCleaner
                 var s = Sel();
                 if (s.Count == 0 || busy) return;
                 long size = s.Sum(b => b.Size);
-                if (MessageBox.Show(this, "永久删除选中的 " + s.Count + " 批内容（" + Util.FormatSize(size) + "）？删除后无法恢复。", "永久删除",
+                if (MessageBox.Show(this, "永久抹除选中的 " + s.Count + " 批内容（" + Util.FormatSize(size) + "）？\r\n\r\n文件和注册表备份会一起删除，之后无法恢复。", "永久抹除",
                         MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
                 busy = true; sum.Text = "正在删除…";
-                long freed = await Task.Run(() => s.Sum(b => Quarantine.Purge(b, null)));
+                long freed = await Task.Run(() => s.Sum(b => Quarantine.Erase(b)));
                 busy = false;
                 sum.Text = "已释放 " + Util.FormatSize(freed);
                 Reload();
@@ -221,7 +222,7 @@ namespace GeekCleaner
             foreach (var b in batches)
             {
                 int left = Math.Max(0, Quarantine.RetainDays - b.AgeDays);
-                var li = new ListViewItem(new[] { b.Label, b.Created.ToString("yyyy-MM-dd HH:mm"), b.Entries.Count.ToString(), Util.FormatSize(b.Size), left + " 天" });
+                var li = new ListViewItem(new[] { b.Label, b.Created.ToString("yyyy-MM-dd HH:mm"), (b.Entries.Count + b.Actions.Count).ToString(), Util.FormatSize(b.Size), left + " 天" });
                 li.Tag = b;
                 lv.Items.Add(li);
             }

@@ -33,7 +33,18 @@ A Windows desktop tool, modelled on Geek Uninstaller, that (a) lists all install
 - Folders ≥ 20 GB, or ≥ 2 GB with a name unlike the program, or an inferred install directory, are marked "please confirm" and unticked by default. The confirmation lists folders with sizes and adds a warning above 50 GB.
 - Registry: parallel walk of `HKCU\Software` and `HKLM\SOFTWARE`, same matching as 0.5; exported to `Backups\*.reg` before deletion.
 - **Files and folders are no longer deleted outright; they are moved to a same-volume quarantine** `X:\GeekCleaner.Quarantine\<time>_<name>\` (a rename, instant), with `manifest.txt` (number → original path) and `info.txt` (label, time, matching `.reg` backup). Kept 7 days and purged at startup after that; until then the Quarantine window restores a batch (optionally importing the registry backup) or deletes it permanently. Items that cannot be moved (cross-volume, locked) fall back to the 0.5 force delete only if ≤ 2 GB; larger ones are kept and reported.
+- Since 0.8 items that cannot be moved are no longer deleted: they are moved piece by piece and locked files go to quarantine at reboot.
 - Stubborn-file handling (take ownership, ACL reset, watchdog kill, service stop) unchanged from 0.5, see `src/Force.cs`.
+
+### Thorough removal (0.8, `Traces.cs` + `Remove.cs`)
+- **Tracing** (`Tracer`): reads every autostart location (Run keys, services and their `ServiceDll`, drivers, scheduled tasks including the `Microsoft` folder, IFEO, Winlogon, WMI) and running processes, and scores each file on evidence: same company, its path written inside the program's files, started by it, installed at the same moment, matching name or initials, unsigned file in the Windows directory. 3 points = belongs to it; 2 points = listed but unticked. Every item states why.
+- An inferred main directory is trusted only if the name matches, the main exe's company equals the publisher and no other program lives inside; otherwise the 0.6 rule (no path matching) still applies.
+- Excluded: files of other installed programs, signed files in the Windows directory, Store apps. More than 8 external components demotes them all to "please confirm". Only "what it started" counts, never "what started it".
+- **System changes**: browser policies and home page, URLs appended to browser shortcuts, system proxy, hosts, root certificates, firewall, COM registrations (the whole CLSID), context menus, file types, other signed-in users' registry, usage records. Only provable changes are handled; an ownerless local proxy and policies on managed PCs start unticked.
+- **Flow** (`Remover.Delete`): back everything up to disk → stop services and processes → remove → rescan → "clean" or "N left, and why". An item whose backup fails is not deleted; cancelling before removal starts leaves no change. Locked files are **moved to quarantine at reboot**, and the first launch after the reboot re-checks.
+- Backups live in the quarantine batch under `_meta\` (`.reg`, task XML, original hosts and shortcuts, certificates, WMI MOF): restored together, expired or erased together.
+- Services hosted by system processes such as `svchost` are disabled, not killed; they go away after a reboot.
+- Before removing a game platform the games it manages are listed and confirmed separately. Folders with personal data (notes, saves, documents) start unticked.
 
 ### Junk page
 - Targeted categories (system drive): temp files, Windows Update cache, Delivery Optimization, error reports and dumps, thumbnail cache, browser caches, **GPU shader caches**, Windows logs, dev-tool caches, old installers in Downloads, old Windows installation, Recycle Bin.
@@ -41,7 +52,7 @@ A Windows desktop tool, modelled on Geek Uninstaller, that (a) lists all install
 - **Location-aware**: normal / program or game folder / personal folders (Documents, Desktop, Pictures, …) / code repository (a directory with `.git`). Large files and logs inside program and game folders are not listed; `.log`/`.bak` inside repositories are reference only; `node_modules`, `.venv`, `site-packages` and the quarantine are skipped; virtual disk images are always "your call".
 - **Every item has a "reason" column** explaining why it is listed (e.g. "old log, not modified for 193 days", "large file, 13 days unmodified, inside a code project").
 - Scoring and the four levels as in 0.4 (importance 50 + idle 30 + size 20; risk 3 capped at "your call", risk 2 at "can clean"). One-click buttons never tick "your call".
-- Cleaning: risk 0–1 caches are deleted; risk ≥ 2 items (backups, old installers, large files, …) go to quarantine and can be restored for 7 days; `Windows.old` is the exception (too large; deleted directly, stated in the confirmation).
+- Cleaning: risk 0–1 caches are deleted; risk ≥ 2 items (backups, old installers, large files, …) go to quarantine and can be restored for 7 days, and **are skipped, never deleted, if they cannot be quarantined** (0.8); the Recycle Bin starts unticked (0.8); `Windows.old` is the exception (too large; deleted directly, stated in the confirmation).
 
 ### Disk analysis page
 - **Several disks can be selected** and are analysed together; results are merged (donut centre shows "N disks").
@@ -93,7 +104,11 @@ Keep this section honest when you update it.
 - Screenshot mode adds `startup.png` and `assoc.png`; layouts checked.
 
 
+- **0.8 thorough removal (2026-12-31)**: in an isolated simulated PC (writes denied by default, private registry hive) with a harmless fake rogue: two processes restarting each other, 3 services (including an `svchost` DLL and a driver), 2 tasks, a CLSID, a context menu, a Task Manager hijack, browser policies, a shortcut URL, a proxy, hosts. The default selection removes 23 / 24 items (the proxy cannot be attributed); with everything ticked the rescan finds 0; restore brings back 24 / 24. Backup failure, cancel before start, cancel midway, running the program's own uninstaller first, and permanent erase behave as designed; 29 important files and the same company's legitimate program are unchanged.
+- Read-only tracing of 126 real programs on the development PC: no component wrongly attributed, 6 "possibly related", all unticked. `--selftest`: ALL PASS. One leftover scan went from 104 s to about 17 s (desktop two levels deep, bulk registry reads, parallel large branches).
+
 **Not executed by the development agent:**
+- In 0.8: real service / driver deletion, removing and restoring root certificates and WMI entries, other users' registry, moving files at reboot and the re-check afterwards.
 - Any real uninstall, leftover deletion or registry deletion, and quarantine/restore on real leftovers (quarantine logic only ran on test folders).
 - The elevated exe itself (same source as the tested build), so **Prefetch reading is unverified** (0 records when not elevated).
 - Actual junk cleaning and quarantining; restoring the registry with `reg import`.
@@ -127,6 +142,15 @@ Not commitments; pick as needed.
 - CSV export; startup-time impact of each startup item.
 
 ## 7. Changelog
+
+### 0.8 — Thorough removal, fixes after ten testers (in progress, 2026-12-31)
+- New `src/Traces.cs` and `src/Remove.cs`, see "Thorough removal". Deletion moved from `LeftoverScanner` to `Remover`.
+- Ten testers who only saw the UI scored 0.7: weighted median 66.6 / 100, thorough removal lowest (45). Fixed as a result:
+  - Junk cleaning deleted permanently when quarantining failed → now skipped; "old Windows installation" wrongly promised recovery → now says it cannot be restored.
+  - Services and tasks were deleted without a backup → now backed up and restorable; a failed backup did not stop deletion → now it does.
+  - Lists stayed blank after switching category while scrolled down → `DarkList.SetCount` scrolls to the top first.
+  - The quarantine window's Close button was covered; the clean confirmation did not say what is unrecoverable or name files.
+- Caught by testing during development: counting "the process that started it" as evidence walked up through terminals and editors to dozens of unrelated programs (blocked by the sandbox). Now only processes it started count, with a cap.
 
 ### 0.7 — Startup manager, default apps (2026-12-05)
 - New `src/Startup.cs` (`StartupManager`) and the 开机启动 page: startup items pinned on top, other programs added by ticking; enable/disable via Task Manager's `StartupApproved` mechanism; scheduled tasks and Store startup tasks; invalid items removed after backup.

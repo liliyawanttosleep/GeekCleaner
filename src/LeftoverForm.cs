@@ -20,16 +20,17 @@ namespace GeekCleaner
             {
                 case LeftKind.Dir: return 0;
                 case LeftKind.File: return 1;
-                case LeftKind.Service: return 2;
+                case LeftKind.Service: case LeftKind.Wmi: return 2;
                 case LeftKind.Task: return 3;
-                case LeftKind.RegKey: return 4;
-                default: return 5;
+                case LeftKind.Proxy: case LeftKind.Hosts: case LeftKind.LinkArgs: case LeftKind.Cert: return 4;
+                case LeftKind.RegKey: return 5;
+                default: return 6;
             }
         }
 
         public LeftoverForm(string appName, List<LeftoverItem> found, List<string> blocked)
         {
-            items = found.OrderBy(i => Order(i.Kind)).ToList();
+            items = found.OrderBy(i => i.Warn.Length > 0 ? 0 : 1).ThenBy(i => i.Group).ThenBy(i => Order(i.Kind)).ToList();
             Text = "残留清理 - " + appName;
             Font = Theme.Ui;
             BackColor = Theme.Bg;
@@ -51,7 +52,7 @@ namespace GeekCleaner
             };
             var sub = new Label
             {
-                Text = "请检查并取消勾选想保留的项目。注册表项删除前会备份为 .reg 文件；文件和文件夹先移入「隔离区」，" + Quarantine.RetainDays + " 天内可一键恢复。",
+                Text = "请检查并取消勾选想保留的项目。全部先备份再清除，" + Quarantine.RetainDays + " 天内可在「隔离区」一键恢复。",
                 ForeColor = Theme.Sub, AutoSize = true, Location = new Point(Theme.S(26), Theme.S(54))
             };
             head.Controls.Add(title);
@@ -154,7 +155,7 @@ namespace GeekCleaner
 
         void SetAll(bool v)
         {
-            foreach (var i in items) i.Checked = v;
+            foreach (var i in items) i.Checked = v && i.Warn.Length == 0;   // 需要确认的项目只能逐个勾选
             lv.Invalidate();
             UpdateSum();
         }
@@ -163,6 +164,54 @@ namespace GeekCleaner
         {
             long b = items.Where(i => i.Checked && (i.Kind == LeftKind.Dir || i.Kind == LeftKind.File)).Sum(i => Math.Max(0, i.Size));
             sum.Text = "已选 " + items.Count(i => i.Checked) + " / " + items.Count + " 项" + (b > 0 ? "，文件约 " + Util.FormatSize(b) : "");
+        }
+    }
+
+    /// <summary>清除并重新扫描之后的结论：已清干净，或还剩几项以及原因。</summary>
+    class ResultForm : Form
+    {
+        public bool OpenQuarantine;
+
+        public ResultForm(string name, DeleteResult r, List<string[]> left, int kept)
+        {
+            Text = "清除结果";
+            Font = Theme.Ui;
+            BackColor = Theme.Bg;
+            ForeColor = Theme.Text;
+            if (Theme.AppIcon != null) Icon = Theme.AppIcon;
+            StartPosition = FormStartPosition.CenterParent;
+            FormBorderStyle = FormBorderStyle.FixedDialog;
+            MaximizeBox = MinimizeBox = ShowInTaskbar = false;
+            HandleCreated += delegate { Theme.DarkTitle(this); };
+            bool clean = left.Count == 0;
+            int w = Theme.S(680), y = Theme.S(28), x = Theme.S(28);
+            Controls.Add(new Label { Text = r.Canceled ? "已中止" : clean ? (kept > 0 ? "所选已清除，保留 " + kept + " 项" : "已清干净") : "还剩 " + left.Count + " 项", Font = Theme.Big, ForeColor = clean && !r.Canceled ? Theme.Accent : Theme.Warn, AutoSize = true, Location = new Point(x, y) });
+            y += Theme.S(56);
+            string sub = name + "：清除了 " + r.Done + " 项" + (r.Quarantined > 0 ? "，" + Util.FormatSize(r.Quarantined) + " 移入隔离区" : "") + "，已重新扫描确认。" +
+                         (kept > 0 ? "保留的是你没有勾选的项目。" : "");
+            if (r.Canceled) sub = name + "：清除了 " + r.Done + " 项后中止，其余没有改动。";
+            Controls.Add(new Label { Text = sub, ForeColor = Theme.Sub, AutoSize = false, AutoEllipsis = true, Bounds = new Rectangle(x, y, w - 2 * x, Theme.S(24)) });
+            y += Theme.S(36);
+            if (!clean)
+            {
+                var lv = new DarkList { Bounds = new Rectangle(x, y, w - 2 * x, Theme.S(230)), FillColumn = 0 };
+                lv.Columns.Add("还剩下的", Theme.S(320));
+                lv.Columns.Add("原因", Theme.S(270));
+                foreach (var l in left) lv.Items.Add(new ListViewItem(l));
+                Controls.Add(lv);
+                Shown += delegate { lv.Fit(); };
+                y += Theme.S(246);
+            }
+            var ok = new Btn("完成", null, 1);
+            var q = new Btn("打开隔离区", null, 0);
+            ok.Location = new Point(w - x - ok.Width, y + Theme.S(8));
+            q.Location = new Point(ok.Left - q.Width - Theme.S(8), ok.Top);
+            ok.Click += delegate { Close(); };
+            q.Click += delegate { OpenQuarantine = true; Close(); };
+            q.Visible = r.Done > 0;
+            Controls.Add(ok);
+            Controls.Add(q);
+            ClientSize = new Size(w, y + Theme.S(60));
         }
     }
 }

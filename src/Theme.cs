@@ -633,6 +633,21 @@ namespace GeekCleaner
 
         int Count { get { return VirtualMode ? VirtualListSize : Items.Count; } }
 
+        /// <summary>改变虚拟列表的行数。必须先滚回顶部：滚动位置停在下方时直接缩短，列表会一直空白。</summary>
+        public void SetCount(int n)
+        {
+            try
+            {
+                SelectedIndices.Clear();
+                if (VirtualListSize > 0 && IsHandleCreated) EnsureVisible(0);
+                VirtualListSize = n;
+                if (n > 0 && IsHandleCreated) EnsureVisible(0);
+            }
+            catch { }
+            hover = -1;
+            Invalidate();
+        }
+
         public void Fit()
         {
             if (FillColumn < 0 || fitting || FillColumn >= Columns.Count) return;

@@ -312,7 +312,8 @@ namespace GeekCleaner
             }
 
             // 回收站
-            var rb = Cat("回收站", "各磁盘回收站中的内容（已经是你删除过的文件）", true, 0);
+            var rb = Cat("回收站", "你删除过的文件，清空后不能再还原", false, 2);
+            rb.NoQuarantine = true;
             foreach (string d in driveRoots)
             {
                 try
@@ -320,7 +321,7 @@ namespace GeekCleaner
                     var info = new Native.SHQUERYRBINFO();
                     info.cbSize = System.Runtime.InteropServices.Marshal.SizeOf(typeof(Native.SHQUERYRBINFO));
                     if (Native.SHQueryRecycleBin(d, ref info) == 0 && info.i64NumItems > 0)
-                        rb.Items.Add(new JunkItem { FsPath = "回收站 (" + d.TrimEnd('\\') + ")  共 " + info.i64NumItems + " 个对象", Size = info.i64Size, Checked = true, RecycleDrive = d, CatName = rb.Name, Why = "回收站里是你已经删除过的文件，清空后不能再还原" });
+                        rb.Items.Add(new JunkItem { FsPath = "回收站 (" + d.TrimEnd('\\') + ")  共 " + info.i64NumItems + " 个对象", Size = info.i64Size, Checked = false, Risk = 2, NoQuarantine = true, RecycleDrive = d, CatName = rb.Name, Why = "回收站里是你已经删除过的文件，清空后不能再还原" });
                 }
                 catch { }
             }
@@ -502,7 +503,9 @@ namespace GeekCleaner
                         {
                             // 需要确认的项目（备份、旧安装包、大文件…）先移入隔离区，可恢复
                             if (q == null) q = Quarantine.Begin("垃圾清理");
-                            if (q.Move(it.FsPath, it.Size)) { r.Quarantined += it.Size; r.Deleted++; continue; }
+                            if (q.Move(it.FsPath, it.Size)) { r.Quarantined += it.Size; r.Deleted++; }
+                            else { r.Failed.Add(it.FsPath); keep.Add(it); } // 移不进隔离区就不删：绝不改成永久删除
+                            continue;
                         }
                         int before = r.Failed.Count;
                         r.Freed += Util.DeleteTree(it.FsPath, r.Failed, false);

@@ -125,6 +125,11 @@ namespace GeekCleaner
             finally { CloseHandle(h); }
         }
 
+        public static string PathOfPid(int pid)
+        {
+            try { using (var p = Process.GetProcessById(pid)) return ProcPath(p); } catch { return null; }
+        }
+
         static string ProcPath(Process p)
         {
             try { return p.MainModule.FileName; } catch { }
@@ -189,6 +194,9 @@ namespace GeekCleaner
                 if (!m.Success) return;
                 int pid = int.Parse(m.Groups[1].Value);
                 if (pid <= 4) return;              // 0 = 已停止
+                // svchost 等系统进程同时承载许多系统服务，结束它会连累整个系统：只停用，重启后生效
+                string f = PathOfPid(pid);
+                if (f == null || Util.IsUnder(f, Environment.GetFolderPath(Environment.SpecialFolder.Windows))) return;
                 KillPid(pid);
                 Thread.Sleep(150);
             }
