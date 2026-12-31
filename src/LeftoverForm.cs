@@ -50,7 +50,7 @@ namespace GeekCleaner
                 Bounds = new Rectangle(Theme.S(24), Theme.S(16), Theme.S(980), Theme.S(36)), Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right });
             var sub = new Label
             {
-                Text = "清除后 " + Quarantine.RetainDays + " 天内可以全部恢复。" + (warnCount > 0 ? "有 " + warnCount + " 项拿不准，没有勾选，请看说明。" : "") +
+                Text = "已勾选的都属于它，可以放心清除，" + Quarantine.RetainDays + " 天内能恢复。" + (warnCount > 0 ? "有 " + warnCount + " 项拿不准，没有勾选，请看说明。" : "") +
                        (blocked != null && blocked.Count > 0 ? "已避开 " + blocked.Count + " 个受保护的位置。" : ""),
                 ForeColor = Theme.Sub, AutoSize = true, Location = new Point(Theme.S(26), Theme.S(56))
             };
@@ -142,7 +142,7 @@ int n = items.Count(i => i.Checked);
     {
         public string Name = "";
         public int DoneCount, Kept;
-        public bool Canceled, Unchecked, Erased;
+        public bool Canceled, Unchecked, Erased, RanOwn;     // RanOwn：运行过程序自带的卸载
         public List<string> KeptNames = new List<string>();
         public List<LeftoverItem> Done = new List<LeftoverItem>(), Ask = new List<LeftoverItem>();     // Ask：需要用户决定的
         public List<string[]> Left = new List<string[]>();          // { 没清掉的, 原因 }
@@ -159,8 +159,12 @@ int n = items.Count(i => i.Checked);
         bool all;
         ClearResult shown;
 
+        /// <summary>开始菜单的使用记录，名称是编码过的，不直接显示。</summary>
+        static bool Used(LeftoverItem it) { return it.Kind == LeftKind.RegValue && (it.KeyPath ?? "").IndexOf("\\UserAssist\\", StringComparison.OrdinalIgnoreCase) >= 0; }
+
         static string Short(LeftoverItem it)
         {
+            if (Used(it)) return "使用记录";
             string s = it.Kind == LeftKind.RegValue ? (it.ValueName == "" ? "(默认)" : it.ValueName) : it.Kind == LeftKind.RegKey ? it.KeyPath : it.FsPath ?? it.ValueName ?? "";
             int i = it.Kind == LeftKind.RegValue ? -1 : s.TrimEnd('\\').LastIndexOf('\\');
             return i >= 0 ? s.Substring(i + 1) : s;
@@ -214,7 +218,7 @@ int n = items.Count(i => i.Checked);
                 Txt(g, "清除了什么", Theme.UiBold, Theme.Text, x, y, w, S(24));
                 if (Data.Done.Count > 6) Button(g, all ? "收起" : "全部显示", 0, x + w, y + S(12), delegate { all = !all; Rebuild(); });
                 y += S(30);
-                foreach (var d in Data.Done.OrderBy(d => d.Group).Take(all ? 400 : 6)) y = Row(g, x, y, w, Short(d), d.TypeText + "  ·  " + d.Display + (d.Detail.Length > 0 ? "  ·  " + d.Detail : ""), Theme.Sub);
+                foreach (var d in Data.Done.OrderBy(d => d.Group).Take(all ? 400 : 6)) y = Row(g, x, y, w, Short(d), d.TypeText + "  ·  " + (Used(d) ? "Windows 记下的打开次数" : d.Display) + (d.Detail.Length > 0 ? "  ·  " + d.Detail : ""), Theme.Sub);
                 if (all && Data.Done.Count > 400) { Txt(g, "还有 " + (Data.Done.Count - 400) + " 项没有显示", Theme.Small, Theme.Sub, x, y, w, S(26)); y += S(26); }
                 y += S(16);
             }
@@ -223,7 +227,7 @@ int n = items.Count(i => i.Checked);
                 Line(g, x, y, w);
                 y += S(8);
                 int bw = Data.Erased ? 0 : Button(g, "现在永久抹除", 0, x + w, y + S(18), Erase);
-                Txt(g, Data.Erased ? "已永久抹除，没有留下备份。" : Quarantine.RetainDays + " 天内可以全部恢复，之后自动删除。", Theme.Ui, Theme.Sub, x, y, w - bw - S(12), S(36));
+                Txt(g, Data.Erased ? "已永久抹除，没有留下备份。" : "备份" + (Data.Done.Sum(d => Math.Max(0, d.Size)) >= 1 << 20 ? "占用 " + Util.FormatSize(Data.Done.Sum(d => Math.Max(0, d.Size))) + "，" : "") + Quarantine.RetainDays + " 天后自动删除。在此之前可以全部恢复。", Theme.Ui, Theme.Sub, x, y, w - bw - S(12), S(36));
                 y += S(44);
             }
             return y + S(12);

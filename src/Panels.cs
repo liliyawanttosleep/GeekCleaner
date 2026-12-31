@@ -69,7 +69,7 @@ namespace GeekCleaner
             y += S(25);
             Field(g, x0, y, w, "用途", a.Function.Length > 0 ? a.Function : "未知");
             y += S(25);
-            Field(g, x0, y, w, "位置", a.InstallLocation != null ? a.InstallLocation + (a.LocationGuessed ? "（推断的）" : "") : "未知");
+            Field(g, x0, y, w, "位置", a.InstallLocation != null ? a.InstallLocation + (a.LocationGuessed ? "（推断的）" : "") : a.KeptDir != null ? a.KeptDir + "（游戏库，不会整个删除）" : "未知");
         }
 
         static void Field(Graphics g, int x, int y, int w, string label, string value)
@@ -191,10 +191,13 @@ namespace GeekCleaner
         async Task DoRestore(QBatch b, List<string[]> only)
         {
             SetBusy(true, "正在恢复…");
+            bool svc = b.Actions.Any(a => { try { return a[1] == "reg" && File.ReadAllText(a[4]).IndexOf("\\Services\\", StringComparison.OrdinalIgnoreCase) >= 0; } catch { return false; } });
+            if (only == null && result != null && result.Batches.Contains(b.Name)) result = null;
             var failed = await Task.Run(() => { try { return Quarantine.Restore(b, only == null, only); } catch (Exception ex) { return new List<string> { ex.Message }; } });
-            SetBusy(false, failed.Count == 0 ? (only == null ? "已恢复「" + b.Label + "」" + (b.Actions.Any(a => a[1] == "reg") ? "，其中的系统服务重启后生效" : "") : "已恢复 " + only.Count + " 个文件") : "");
+            SetBusy(false, failed.Count == 0 ? (only == null ? "已恢复「" + b.Label + "」" + (svc ? "，其中的系统服务重启后生效" : "") : "已恢复 " + only.Count + " 个文件") : "");
             if (failed.Count > 0) Dlg.Info(this, "有 " + failed.Count + " 项没有恢复", string.Join("\n", failed.Take(15)));
             Sys.ForgetAuto();
+            appsStale = scanStale = true;     // 别的页面打开时重新读取
             LoadQuar();
         }
 

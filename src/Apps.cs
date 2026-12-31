@@ -28,6 +28,8 @@ namespace GeekCleaner
         public string Category = "", Function = "", ImportanceWhy = "", Description = "";
         public int Importance = 2;    // 0 核心·勿删, 1 重要, 2 一般, 3 可清理
         public string Launcher, AppId, MainExe; // Launcher: "Steam" 等；MainExe: 主程序路径
+        public string KeptDir;                 // 登记的位置是平台或游戏库：不会整个删除
+        public string Manifest;                // Steam 游戏的安装记录文件
         public string LocationNote = "";        // 安装位置的来源说明
         public bool DetailsLoaded;
 
@@ -193,6 +195,7 @@ namespace GeekCleaner
                     a.InstallLocation = p;
                     a.LocationNote = "来自 Steam 游戏清单";
                 }
+                a.Manifest = Path.Combine(m.Library, "steamapps", "appmanifest_" + appId + ".acf");
                 if (m.SizeOnDisk > 0) a.Size = m.SizeOnDisk;
                 if (m.LastPlayed > a.LastUsed) a.LastUsed = m.LastPlayed;
                 if (a.InstallDate.Length == 0 && m.LastUpdated != DateTime.MinValue) a.InstallDate = m.LastUpdated.ToString("yyyy-MM-dd");
@@ -219,6 +222,7 @@ namespace GeekCleaner
                 a.LocationNote = "来自卸载注册表项";
                 return;
             }
+            if (loc != null && Directory.Exists(loc) && Guard.IsLauncherRoot(loc)) { a.KeptDir = loc; a.LocationNote = "平台或游戏库，不会整个删除"; }
             // 注册表没写安装位置：从图标或卸载程序所在目录推断。
             // 推断必须同时满足：不是平台/系统“宿主”转交的卸载（steam://、msiexec 等）、文件夹名和程序名相像、
             // 文件夹不是平台目录且里面没有装着别的程序。否则宁可不知道安装位置，也不能猜错（猜错会删错东西）。

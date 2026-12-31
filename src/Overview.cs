@@ -335,6 +335,7 @@ namespace GeekCleaner
         void ToggleScan() { if (scanning) scanCts.Cancel(); else { LoadPc(); RunScan(); } }
 
         bool pcLoading;
+        long quarBytes;
 
         async void LoadPc()
         {
@@ -342,6 +343,7 @@ namespace GeekCleaner
             pcLoading = true;
             var now = apps;
             var info = await Task.Run(() => PcInfo.Read(now));
+            quarBytes = await Task.Run(() => { try { return Quarantine.List().Sum(b => b.Size); } catch { return 0L; } });
             pc = info;
             UpdateHome();
             var sus = await Task.Run(() => { try { return PcInfo.Suspects(now); } catch { return new List<Tuple<AppEntry, string, string>>(); } });
@@ -462,6 +464,14 @@ namespace GeekCleaner
             home.Rebuild();
         }
 
+        /// <summary>内容分布在哪个磁盘：“C 盘 1 GB，D 盘 2 GB”。只有一个磁盘时不说。</summary>
+        string Where(Func<string, long> sizeOn)
+        {
+            if (scan == null || scan.Drives.Count < 2) return "";
+            var p = scan.Drives.Select(d => new KeyValuePair<string, long>(d.Root.TrimEnd('\\', ':') + " 盘", sizeOn(d.Root))).Where(k => k.Value > 0).ToList();
+            return p.Count == 0 ? "" : p.Count == 1 ? p[0].Key + " · " : string.Join("，", p.Select(k => k.Key + " " + OverviewView.Short(k.Value)).ToArray()) + " · ";
+        }
+
         List<OverRow> GainRows()
         {
             var l = new List<OverRow>();
@@ -473,7 +483,7 @@ namespace GeekCleaner
             }
             var un = Advisor.Unused(apps);
             if (un.Count > 0)
-                l.Add(new OverRow { Title = "卸载长期不用的 " + un.Count + " 个程序", Sub = string.Join("、", un.Take(3).Select(a => a.Name).ToArray()), Value = OverviewView.Short(un.Sum(a => a.Size)), Btn = "查看", Go = delegate { ShowUnused(); } });
+                l.Add(new OverRow { Title = "卸载长期不用的 " + un.Count + " 个程序", Sub = Where(d => un.Where(a => a.InstallLocation != null && a.InstallLocation.StartsWith(d, StringComparison.OrdinalIgnoreCase)).Sum(a => a.Size)) + string.Join("、", un.Take(3).Select(a => a.Name).ToArray()), Value = OverviewView.Short(un.Sum(a => a.Size)), Btn = "查看", Go = delegate { ShowUnused(); } });
             if (scan != null)
             {
                 var mv = MoveCandidates();
@@ -483,8 +493,10 @@ namespace GeekCleaner
                 foreach (var c in scan.Junk.Where(c => c.Level > 0 && c.Total >= (200L << 20)).OrderBy(c => c.Level).ThenByDescending(c => c.Total).Take(4))
                 {
                     var cat = c;
-                    l.Add(new OverRow { Title = c.Name, Sub = c.Hint, Tone = c.Name == "旧的 Windows" ? Theme.Warn : Theme.Sub, Value = OverviewView.Short(c.Total), Btn = "查看", Go = delegate { OpenJunk(cat.Name); } });
+                    l.Add(new OverRow { Title = c.Name, Sub = Where(d => cat.Items.Where(i => i.OnDrive(d)).Sum(i => i.Size)) + c.Hint, Tone = c.Name == "旧的 Windows" ? Theme.Warn : Theme.Sub, Value = OverviewView.Short(c.Total), Btn = "查看", Go = delegate { OpenJunk(cat.Name); } });
                 }
+                if (quarBytes >= 200L << 20)
+                    l.Add(new OverRow { Title = "隔离区", Sub = "已清除内容的备份，确认不用恢复就可以抹除", Value = OverviewView.Short(quarBytes), Btn = "查看", Go = delegate { Go(PQuar); } });
                 l.Add(new OverRow { Title = "重复文件", Sub = "找出内容完全相同的文件，只留一份", Btn = "查找", Go = delegate { OpenOrganizer(1); } });
             }
             else l.Add(new OverRow { Title = scanning ? "正在检查磁盘…" : "检查磁盘后显示", Sub = "旧安装包、回收站、旧视频和重复文件" });

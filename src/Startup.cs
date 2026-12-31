@@ -458,7 +458,7 @@ namespace GeekCleaner
             catch (Exception ex) { return ex.Message; }
         }
 
-        /// <summary>删除失效的启动项（目标程序已不存在）。注册表值先备份成 .reg。</summary>
+        /// <summary>删除失效的启动项（目标程序已不存在）。先放进隔离区，可以恢复。</summary>
         public static string DeleteMissing(StartupItem it)
         {
             if (!it.Missing) return "只能删除已失效的启动项；正常的请用取消勾选来禁用。";
@@ -470,15 +470,10 @@ namespace GeekCleaner
                     case StartSource.RunMachine:
                     case StartSource.RunMachine32:
                         {
-                            RegistryKey hive = it.Source == StartSource.RunUser ? Registry.CurrentUser : Registry.LocalMachine;
-                            string path = it.Source == StartSource.RunMachine32 ? Run32Key : RunKey;
-                            string hiveName = it.Source == StartSource.RunUser ? "HKEY_CURRENT_USER" : "HKEY_LOCAL_MACHINE";
-                            Directory.CreateDirectory(Util.BackupRoot);
-                            string file = Path.Combine(Util.BackupRoot, DateTime.Now.ToString("yyyyMMdd_HHmmss") + "_startup_" + Regex.Replace(it.ValueName, @"[^\w\-]", "_") + ".reg");
-                            File.WriteAllText(file, "Windows Registry Editor Version 5.00\r\n\r\n[" + hiveName + "\\" + path + "]\r\n\"" +
-                                it.ValueName.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"=\"" + it.Command.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"\r\n", Encoding.Unicode);
-                            using (var k = hive.OpenSubKey(path, true)) if (k != null) k.DeleteValue(it.ValueName, false);
-                            return null;
+                            var v = new LeftoverItem { Kind = LeftKind.RegValue, Hive = it.Source == StartSource.RunUser ? "HKCU" : "HKLM", ValueName = it.ValueName,
+                                KeyPath = "SOFTWARE" + (it.Source == StartSource.RunMachine32 ? Run32Key : RunKey).Substring(8) };
+                            var d = Remover.Delete(new List<LeftoverItem> { v }, "启动项 " + it.Name, null, System.Threading.CancellationToken.None);
+                            return d.Reasons.Count > 0 ? d.Reasons.Values.First() : null;
                         }
                     case StartSource.FolderUser:
                     case StartSource.FolderCommon:

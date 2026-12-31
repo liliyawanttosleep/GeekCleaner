@@ -226,16 +226,16 @@ namespace GeekCleaner
 
             // ---- 图例 ----
             int lx = pr.Right + S(20), ly = top - S(2), rowH = S(21), lw = w - lx;
-            int shown = 0;
+            int shown = 0, room = order.Count <= 10 ? 10 : order.Contains(FileCats.Unread) ? 8 : 9;
             long rest = 0;
             foreach (int i in order)
             {
-                if (shown >= 9 && order.Count > 10) { rest += st.CatSize[i]; continue; }
+                if (shown >= room && order.Count > 10 && i != FileCats.Unread) { rest += st.CatSize[i]; continue; }
                 if (i != FileCats.Unread) Zone(g, new Rectangle(lx - S(6), ly + shown * rowH, lw + S(8), rowH), i);
                 LegendRow(g, lx, ly + shown * rowH, lw, rowH, FileCats.Colors[i], FileCats.Names[i], st.CatSize[i], total);
                 shown++;
             }
-            if (rest > 0) LegendRow(g, lx, ly + shown * rowH, lw, rowH, Theme.Border, "其余类型", rest, total);
+            if (rest > 0) LegendRow(g, lx, ly + shown * rowH, lw, rowH, Theme.Border, "更多类型", rest, total);
 
             // ---- 文件新旧分布 ----
             int ay = top + d + S(18);

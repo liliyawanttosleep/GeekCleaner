@@ -32,7 +32,12 @@ namespace GeekCleaner
             diskHead = new PageHead("空间", "");
             diskScan = new Btn("重新检查", null, 0);
             diskScan.Click += delegate { ToggleScan(); };
-            diskHead.Buttons(diskScan);
+            diskGo = Action("处理", null, 1, delegate { DiskOpen(); }, null);
+            diskMove = Action("搬到其他磁盘", null, 0, delegate { MoveFiles(DiskSelFiles()); }, null);
+            diskBin = Action("放进隔离区", null, 0, delegate { QuarantineDiskFiles(); }, null);
+            diskHead.Buttons(diskGo, diskBin, diskMove, diskScan);
+            diskList.SelectedIndexChanged += delegate { DiskButtons(); };
+            diskList.VirtualItemsSelectionRangeChanged += delegate { DiskButtons(); };
 
             var bar = new Panel { Dock = DockStyle.Top, Height = S(42), BackColor = Theme.Bg, Width = S(900) };
             int x = S(28);
@@ -71,7 +76,7 @@ namespace GeekCleaner
             {
                 var f = li.Tag as FileStat;
                 var s = li.Tag as Suggestion;
-                return f != null && col == 1 ? FileCats.Colors[f.Cat] : s != null && col == 1 ? LevelColors[s.Level] : Color.Empty;
+                return f != null && col == 1 && diskMode == 1 ? FileCats.Colors[f.Cat] : s != null && col == 1 ? LevelColors[s.Level] : Color.Empty;
             };
             diskList.DoubleClick += delegate { DiskOpen(); };
             diskList.KeyDown += delegate(object o, KeyEventArgs e)
@@ -107,6 +112,17 @@ namespace GeekCleaner
             SetDiskMode(0);
         }
 
+        Btn diskGo, diskMove, diskBin;
+
+        /// <summary>选中文件或建议后，才出现能对它做的操作。</summary>
+        void DiskButtons()
+        {
+            bool any = diskList.SelectedIndices.Count > 0;
+            if (diskGo.Visible != (any && diskMode == 2)) diskHead.Toggle(diskGo, any && diskMode == 2);
+            bool file = any && DiskSelFiles().Count > 0;
+            if (diskMove.Visible != file) { diskHead.Toggle(diskMove, file); diskHead.Toggle(diskBin, file); }
+        }
+
         void SetDiskMode(int m)
         {
             diskMode = m;
@@ -130,7 +146,10 @@ namespace GeekCleaner
             if (disk != null && diskMode == 0)
             {
                 diskFolders = node != null ? node.Kids ?? new List<FNode>() : disk.Parts.Select(p => p.Tree).OrderByDescending(t => t.Size).ToList();
-                n = diskFolders.Count;
+                // 直接放在这个文件夹里的大文件也列出来，否则大小对不上
+                string here = node == null ? null : node.Path.TrimEnd('\\');
+                diskFiles = here == null ? new List<FileStat>() : disk.Files.Where(f => f.Path.Length > here.Length && f.Path[here.Length] == '\\' && f.Path.LastIndexOf('\\') == here.Length && f.Path.StartsWith(here, StringComparison.OrdinalIgnoreCase)).OrderByDescending(f => f.Size).ToList();
+                n = diskFolders.Count + diskFiles.Count;
                 path = node == null ? "双击文件夹看里面" : node.Path;
             }
             else if (disk != null && diskMode == 1)
@@ -153,8 +172,9 @@ namespace GeekCleaner
             diskUp.Visible = up;
             diskPath.Left = up ? diskUp.Right + S(10) : 0;
             diskPath.Text = path;
-            diskList.EmptyText = disk == null ? "" : diskMode == 0 ? "里面没有子文件夹" : diskMode == 1 ? "没有匹配的文件" : "没有需要处理的内容";
+            diskList.EmptyText = disk == null ? "" : diskMode == 0 ? "里面没有子文件夹和 1 MB 以上的文件" : diskMode == 1 ? "没有匹配的文件" : "没有需要处理的内容";
             diskList.SetCount(n);
+            DiskButtons();
             diskList.Fit();
         }
 
@@ -198,6 +218,12 @@ namespace GeekCleaner
                 c = new[] { n.Parent == null ? n.Name.TrimEnd('\\', ':') + " 盘" : n.Name, (100.0 * n.Size / Math.Max(1, disk.Used)).ToString("0.0") + "%", Util.FormatSize(n.Size) };
                 tag = n;
             }
+            else if (disk != null && diskMode == 0 && i - diskFolders.Count < diskFiles.Count)
+            {
+                var f = diskFiles[i - diskFolders.Count];
+                c = new[] { NameOf(f.Path), (100.0 * f.Size / Math.Max(1, disk.Used)).ToString("0.0") + "%", Util.FormatSize(f.Size) };
+                tag = f;
+            }
             else if (disk != null && diskMode == 1 && i < diskFiles.Count)
             {
                 var f = diskFiles[i];
@@ -226,6 +252,7 @@ namespace GeekCleaner
                 else if (s.Kind == 2) Reveal((string)s.Ref);
                 else Dlg.Info(this, s.Title, s.Detail);
             }
+            else if (diskMode == 0 && i >= diskFolders.Count) { if (i - diskFolders.Count < diskFiles.Count) Reveal(diskFiles[i - diskFolders.Count].Path); }
             else if (diskMode == 0 && i < diskFolders.Count)
             {
                 var n = diskFolders[i];
@@ -235,10 +262,9 @@ namespace GeekCleaner
                     await Task.Run(() => { try { DiskScan.Expand(n, CancellationToken.None); } catch { } });
                     if (diskMode != 0) return;
                 }
-                if (n.Kids == null || n.Kids.Count == 0) { Reveal(n.Path); FillDisk(); return; }
                 node = n;
                 FillDisk();
-                if (diskFolders.Count > 0) diskList.SelectedIndices.Add(0);
+                if (diskFolders.Count + diskFiles.Count > 0) diskList.SelectedIndices.Add(0);
             }
         }
 
@@ -256,7 +282,8 @@ namespace GeekCleaner
         List<FileStat> DiskSelFiles()
         {
             var l = new List<FileStat>();
-            if (diskMode == 1) foreach (int i in diskList.SelectedIndices) if (i < diskFiles.Count) l.Add(diskFiles[i]);
+            int skip = diskMode == 0 ? diskFolders.Count : 0;
+            if (diskMode != 2) foreach (int i in diskList.SelectedIndices) if (i >= skip && i - skip < diskFiles.Count) l.Add(diskFiles[i - skip]);
             return l;
         }
 
@@ -264,6 +291,7 @@ namespace GeekCleaner
         {
             foreach (int i in diskList.SelectedIndices)
                 if (diskMode == 0 && i < diskFolders.Count) yield return diskFolders[i].Path;
+                else if (diskMode == 0 && i - diskFolders.Count < diskFiles.Count) yield return diskFiles[i - diskFolders.Count].Path;
                 else if (diskMode == 1 && i < diskFiles.Count) yield return diskFiles[i].Path;
                 else if (diskMode == 2 && i < suggestions.Count && suggestions[i].Kind == 2) yield return (string)suggestions[i].Ref;
         }
@@ -275,7 +303,7 @@ namespace GeekCleaner
         {
             var sel = DiskSelFiles();
             var ok = sel.Where(Personal).ToList();
-            if (ok.Count == 0) { Dlg.Info(this, "不能这样删除", sel.Count == 0 ? "请在「文件」里选择具体的文件。" : "选中的文件属于系统、程序、游戏或代码项目。不需要的程序请到「应用」里卸载。"); return; }
+            if (ok.Count == 0) { Dlg.Info(this, "不能这样删除", sel.Count == 0 ? "文件夹里可能有程序正在用的内容，不能整个处理。双击进去，选择具体的文件。" : "选中的文件属于系统、程序、游戏或代码项目。不需要的程序请到「应用」里卸载。"); return; }
             string text = string.Join("\n", ok.Take(6).Select(f => "· " + NameOf(f.Path) + "　" + OverviewView.Short(f.Size)).ToArray()) + (ok.Count > 6 ? "\n· 还有 " + (ok.Count - 6) + " 个" : "") +
                           (ok.Count < sel.Count ? "\n\n另有 " + (sel.Count - ok.Count) + " 个属于程序、游戏或代码项目，不会处理。" : "") + "\n\n" + Quarantine.RetainDays + " 天内可以恢复，之后自动删除并释放空间。";
             if (!Dlg.Ask(this, "把 " + ok.Count + " 个文件放进隔离区？", text, "放进隔离区", true)) return;
@@ -306,9 +334,12 @@ namespace GeekCleaner
             if (scanning) { diskHead.Set("正在检查磁盘", scanPct > 0 ? scanPct + "%" : "", Checking); return; }
             if (disk == null) { diskHead.Set("还没有检查磁盘", "", scanNote.Length > 0 ? scanNote : "点「检查」看清空间用在哪里。"); return; }
             string name = disk.Parts.Count == 1 ? disk.Root.TrimEnd('\\', ':') + " 盘" : disk.Parts.Count + " 个磁盘";
-            var top = Enumerable.Range(0, FileCats.Count).Where(i => i != FileCats.Unread).OrderByDescending(i => disk.CatSize[i]).Take(2).ToList();
+            long was = scan.Junk.Where(c => c.Name == "旧的 Windows").SelectMany(c => c.Items).Where(i => disk.Parts.Any(p => i.OnDrive(p.Root))).Sum(i => i.Size);
+            var use = Enumerable.Range(0, FileCats.Count).Where(i => i != FileCats.Unread).Select(i => new KeyValuePair<string, long>(FileCats.Names[i], disk.CatSize[i] - (i == FileCats.System ? was : 0))).ToList();
+            use.Add(new KeyValuePair<string, long>("旧的 Windows", was));     // 可以删，和正在用的系统分开说
+            var top = use.OrderByDescending(i => i.Value).Take(2).ToList();
             long old = disk.AgeSize[3] + disk.AgeSize[4];
-            diskHead.Set(name + "还剩", OverviewView.Short(disk.Free), "最占空间的是" + string.Join(" 和", top.Select(i => FileCats.Names[i] + " " + OverviewView.Short(disk.CatSize[i])).ToArray()) +
+            diskHead.Set(name + "还剩", OverviewView.Short(disk.Free), "最占空间的是" + string.Join(" 和", top.Select(i => i.Key + " " + OverviewView.Short(i.Value)).ToArray()) +
                          (old > 0 ? "；一年以上没改动的有 " + OverviewView.Short(old) : "") + "。");
             diskHead.AccentColor = disk.Free < disk.Total / 10 ? Theme.Warn : Theme.Accent;
         }

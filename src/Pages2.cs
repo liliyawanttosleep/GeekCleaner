@@ -69,7 +69,7 @@ namespace GeekCleaner
             startList.FillColumn = 0;
             startList.EmptyText = "正在读取…";
             startList.HeaderGetter = li => li.Tag as string;
-            startList.SubGetter = li => { var it = li.Tag as StartupItem; return it == null ? null : it.Function.Length > 0 ? it.Function : it.Publisher.Length > 0 ? it.Publisher : it.Command; };
+            startList.SubGetter = li => { var it = li.Tag as StartupItem; return it == null ? null : (it.App != null && !it.Candidate && it.App.Name != it.Name ? it.Name + "  ·  " : "") + (it.Function.Length > 0 ? it.Function : it.Publisher.Length > 0 ? it.Publisher : it.Command); };
             startList.CheckGetter = li => { var it = li.Tag as StartupItem; return it != null && !it.Candidate && it.Enabled && !it.Missing; };
             startList.CheckToggle = li => { var it = li.Tag as StartupItem; if (it != null) ToggleStart(it); };
             startList.IconGetter = li =>
@@ -136,7 +136,7 @@ namespace GeekCleaner
         void FillStart()
         {
             string q = startSearch.Box.Text.Trim();
-            Func<StartupItem, bool> ok = it => q.Length == 0 || (it.Name + " " + it.Function + " " + it.Publisher + " " + it.Command).IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0;
+            Func<StartupItem, bool> ok = it => q.Length == 0 || (it.Name + " " + (it.App != null ? it.App.Name : "") + " " + it.Function + " " + it.Publisher + " " + it.Command).IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0;
             var on = startItems.Where(i => !i.Candidate && ok(i)).OrderBy(i => i.Missing ? 0 : i.Enabled ? 1 : 2).ThenBy(i => i.Keep).ThenBy(i => i.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
             var cand = startItems.Where(i => i.Candidate && ok(i)).OrderBy(i => i.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
             startList.BeginUpdate();
@@ -159,7 +159,7 @@ namespace GeekCleaner
             startHead.Toggle(startClear, miss > 0);
         }
 
-        static string[] StartCells(StartupItem it) { return new[] { it.Name, it.StateText, it.Candidate ? "" : it.SourceText, it.Advice }; }
+        static string[] StartCells(StartupItem it) { return new[] { it.App != null ? it.App.Name : it.Name, it.StateText, it.Candidate ? "" : it.SourceText, it.Advice }; }
 
         ListViewItem StartRow(StartupItem it) { return new ListViewItem(StartCells(it)) { Tag = it }; }
 
@@ -199,7 +199,7 @@ namespace GeekCleaner
         {
             var miss = startItems.Where(i => i.Missing).ToList();
             if (miss.Count == 0) return;
-            if (!Dlg.Ask(this, "删除 " + miss.Count + " 个失效的启动项？", string.Join("\n", miss.Take(10).Select(i => "· " + i.Name + "　" + i.Command).ToArray()) + (miss.Count > 10 ? "\n· …" : "") + "\n\n要启动的程序已经不存在。删除前会先备份。", "删除", false)) return;
+            if (!Dlg.Ask(this, "删除 " + miss.Count + " 个失效的启动项？", string.Join("\n", miss.Take(10).Select(i => "· " + i.Name + "　" + i.Command).ToArray()) + (miss.Count > 10 ? "\n· …" : "") + "\n\n要启动的程序已经不存在。删除后可以在隔离区恢复。", "删除", false)) return;
             var failed = new List<string>();
             foreach (var i in miss)
             {

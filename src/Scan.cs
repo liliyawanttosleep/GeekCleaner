@@ -446,7 +446,7 @@ namespace GeekCleaner
                 st.CatSize[cat] += e.Size; st.CatCount[cat]++;
                 st.AgeSize[age] += e.Size; st.AgeCount[age]++;
                 st.Area[area] += e.Size;
-                if (e.Size >= MinFile || (cat == 3 && e.Size > 0 && (ctx == 2 || ctx == 0 && area == DiskStats.AUser && j.Area != DiskStats.AApp)))     // 文档不限大小，方便查找
+                if ((e.Size >= MinFile || (cat == 3 && e.Size > 0 && (ctx == 2 || ctx == 0 && area == DiskStats.AUser && j.Area != DiskStats.AApp))) && pre.IndexOf("\\" + Quarantine.FolderName + "\\", StringComparison.OrdinalIgnoreCase) < 0)     // 隔离区里的只在隔离区页处理；文档不限大小，方便查找
                     st.Files.Add(new FileStat { Path = pre + e.Name, Size = e.Size, Modified = e.Modified, Cat = (byte)cat, Area = (byte)area, Ctx = (sbyte)ctx });
                 if (ctx >= 0 && !db) junk.Classify(pre + e.Name, e, ext, ctx);
             }

@@ -553,6 +553,7 @@ namespace GeekCleaner
         {
             if (inst != null && Directory.Exists(inst))
                 AddPath(inst, instSure ? "安装目录" : "安装目录（推断得出，请确认）");
+            if (app.Launcher == "Steam" && app.Manifest != null && Regex.IsMatch(Path.GetFileName(app.Manifest), @"^appmanifest_\d+\.acf$")) AddPath(app.Manifest, "Steam 的安装记录");
             foreach (string o in Trace.Owned)
             {
                 string w;
@@ -788,7 +789,7 @@ namespace GeekCleaner
                     var it = new LeftoverItem { Kind = LeftKind.Proxy, Hive = "HKCU", KeyPath = Sys.InetKey, ValueName = on && srv.Length > 0 ? srv : pac };
                     if (Trace.ProxyOwner != null && on) { it.Detail = "由 " + Path.GetFileName(Trace.ProxyOwner) + " 接管上网，将改回直接连接"; Add(it); }
                     else if ((on && Trace.HasWord(srv)) || Trace.HasWord(pac)) { it.Detail = "指向它的服务器，将改回直接连接"; Add(it); }
-                    else if (port > 0 && Sys.ListenerPid(port) == 0)
+                    else if (port > 0 && (app.Suspect != null || Trace.Owned.Count > 1) && Sys.ListenerPid(port) == 0)
                     {
                         it.Detail = "指向本机 " + port + " 端口";
                         it.Warn = "这个代理没有程序在运行，会导致浏览器上不了网。不是你自己设的，就可以清掉";

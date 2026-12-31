@@ -25,6 +25,7 @@ namespace GeekCleaner
     {
         public string File, Label = "";
         public DateTime When;
+        public int Back;     // 撤销时实际放回的个数
         public List<string[]> Pairs = new List<string[]>();     // { 原位置, 新位置 }
     }
 
@@ -88,7 +89,7 @@ namespace GeekCleaner
                 Directory.CreateDirectory(Path.GetDirectoryName(to));
                 if (File.Exists(to)) return "目标位置已有同名文件";
                 if (string.Equals(Path.GetPathRoot(from), Path.GetPathRoot(to), StringComparison.OrdinalIgnoreCase)) { File.Move(from, to); return null; }
-                if (File.Exists(tmp)) return "目标位置有上次没搬完的文件：" + tmp;
+                if (File.Exists(tmp)) File.Delete(tmp);     // 上次中途关闭留下的半个副本，原文件还在
                 File.Copy(from, tmp, false);
                 if (!Same(from, tmp)) { File.Delete(tmp); return "复制后核对不一致，原文件没有动"; }
                 File.Move(tmp, to);
@@ -141,6 +142,20 @@ namespace GeekCleaner
             return l;
         }
 
+        /// <summary>上次搬移中途被关闭：删掉半个副本，记录里只留真正搬走的。</summary>
+        public static void Tidy()
+        {
+            foreach (var m in Logs())
+                try
+                {
+                    foreach (var p in m.Pairs) if (File.Exists(p[0]) && File.Exists(p[1] + ".gctmp")) File.Delete(p[1] + ".gctmp");
+                    var real = m.Pairs.Where(p => File.Exists(p[1]) || !File.Exists(p[0])).ToList();
+                    if (real.Count == 0) File.Delete(m.File);
+                    else if (real.Count < m.Pairs.Count) Save(m.File, m.Label, real.Select(p => new MoveItem { From = p[0], To = p[1] }).ToList());
+                }
+                catch { }     // 正在被另一个窗口使用
+        }
+
         /// <summary>撤销一次移动，返回没能放回的说明。全部放回后删除记录。</summary>
         public static List<string> Undo(MoveLog m, Action<string> progress)
         {
@@ -152,6 +167,7 @@ namespace GeekCleaner
                 if (!File.Exists(p[1])) { if (!File.Exists(p[0])) failed.Add(Path.GetFileName(p[1]) + "：文件已被移走或删除"); continue; }
                 string err = File.Exists(p[0]) ? "原位置已有同名文件" : One(p[1], p[0]);
                 if (err != null) { failed.Add(Path.GetFileName(p[1]) + "：" + err); keep.Add(new MoveItem { From = p[0], To = p[1] }); continue; }
+                m.Back++;
                 // 归类时新建的文件夹，搬空后一并去掉
                 try { string d = Path.GetDirectoryName(p[1]); if (Directory.GetFileSystemEntries(d).Length == 0 && Util.IsSafePath(d)) Directory.Delete(d, false); } catch { }
             }
@@ -816,7 +832,7 @@ namespace GeekCleaner
             var failed = await Task.Run(() => { try { return Mover.Undo(l, Report); } catch (Exception ex) { return new List<string> { ex.Message }; } });
             SetBusy(false, "");
             if (scan != null) RunScan();
-            orgNote = "放回了 " + (l.Pairs.Count - failed.Count) + " 个文件。";
+            orgNote = "放回了 " + l.Back + " 个文件。";
             string note = orgNote;
             SetOrgMode(orgMode);
             if (orgNote == null && orgMode == 0) orgNote = note;

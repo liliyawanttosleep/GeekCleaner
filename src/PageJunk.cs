@@ -203,7 +203,7 @@ namespace GeekCleaner
         void ShowCategory(JunkCategory c)
         {
             curCat = c;
-            catHint.Text = c == null ? "" : c.Hint + (c.Hint.Length > 0 ? "。" : "") + (c.Level == 0 || c.NoQuarantine ? "永久删除。" : "先进隔离区，" + Quarantine.RetainDays + " 天内可恢复。");
+            catHint.Text = c == null ? "" : (c.Level == 0 || c.NoQuarantine ? "永久删除。" : Quarantine.RetainDays + " 天内可恢复。") + c.Hint + (c.Hint.Length > 0 ? "。" : "");
             FillJunkFiles();
         }
 
@@ -268,7 +268,7 @@ namespace GeekCleaner
                     cleaned.Freed == 0 && cleaned.Quarantined > 0 ? "7 天内可以恢复，之后自动释放空间。" : t);
                 return;
             }
-            if (on.Count == 0) { junkHead.Set(junk.Count == 0 ? "磁盘很干净" : "还没有选择", "", junk.Count == 0 ? "没有需要清理的内容。" : "勾选左边的分类，或右边的单个文件。"); return; }
+            if (on.Count == 0) { junkHead.Set(junk.Count == 0 ? "没有要清的垃圾" : "还没有选择", "", junk.Count == 0 ? "没有需要清理的内容。" : "勾选左边的分类，或右边的单个文件。"); return; }
             long back = on.Where(Recoverable).Sum(i => i.Size);
             junkHead.Set("已选", OverviewView.Short(size), back == 0 ? "都会永久删除。" : back == size ? "先进隔离区，" + Quarantine.RetainDays + " 天内可恢复。"
                 : OverviewView.Short(size - back) + " 永久删除，" + OverviewView.Short(back) + " 先进隔离区、" + Quarantine.RetainDays + " 天内可恢复。");
@@ -300,7 +300,7 @@ namespace GeekCleaner
             {
                 var it = c.Items.Where(on).ToList();
                 if (it.Count == 0) continue;
-                (Recoverable(it[0]) ? back : gone).Add("· " + c.Name + "　" + it.Count + " 项，" + OverviewView.Short(it.Sum(i => i.Size)));
+                (Recoverable(it[0]) ? back : gone).Add("· " + c.Name + "　" + it.Count + " 项，" + OverviewView.Short(it.Sum(i => i.Size)) + (c.Level == 2 && it.Count <= 8 ? "：" + string.Join("、", it.Take(4).Select(i => NameOf(i.FsPath)).ToArray()) + (it.Count > 4 ? " 等" : "") : ""));
             }
             return (gone.Count > 0 ? "永久删除，不能恢复：\n" + string.Join("\n", gone) : "") + (gone.Count > 0 && back.Count > 0 ? "\n\n" : "") +
                    (back.Count > 0 ? "先进隔离区，" + Quarantine.RetainDays + " 天内可恢复：\n" + string.Join("\n", back) : "");

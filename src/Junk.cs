@@ -428,7 +428,7 @@ namespace GeekCleaner
             else if (bak)
             {
                 if (ageH < 24 * 30) return;
-                if (ctx != 0) AddItem(cKeep, path, f.Size, f.Modified, 3, where); else AddItem(cBak, path, f.Size, f.Modified, 2, "旧备份");
+                if (!ProgramData(path, ctx, true)) AddItem(cKeep, path, f.Size, f.Modified, 3, where.Length > 0 ? where : "可能是你自己做的备份"); else if (ctx != 0) AddItem(cKeep, path, f.Size, f.Modified, 3, where); else AddItem(cBak, path, f.Size, f.Modified, 2, "旧备份");
             }
             else if (ctx != 1)
                 AddItem(cBig, path, f.Size, f.Later, 3, VDisk.Contains(ext) ? "虚拟机磁盘，删除会丢失里面的全部内容" : where.Length > 0 ? where : "大文件");
