@@ -144,6 +144,15 @@ namespace GeekCleaner
             else if (page == PApps) ShowPage(page);
         }
 
+        /// <summary>用键盘换页后，焦点总是落在这一页的主要列表上。</summary>
+        void FocusPage(int i)
+        {
+            KeyNavFilter.On = true;
+            Control c = i == PApps ? (result != null ? (Control)resOk : lv) : i == PJunk ? fileList : i == PDisk ? diskList : i == POrg ? orgList : i == PStart ? startList : i == PAssoc ? typeList : i == PQuar ? (Control)quarList : side;
+            c.Focus();
+            Invalidate(true);
+        }
+
         void ShowPage(int i)
         {
             bool res = i == PApps && result != null;
@@ -172,7 +181,7 @@ namespace GeekCleaner
             if ((k & Keys.Modifiers) == Keys.Control)
             {
                 int n = (int)(k & Keys.KeyCode) - (int)Keys.D1;
-                if (n >= 0 && n < pages.Length) { Go(n); return true; }
+                if (n >= 0 && n < pages.Length) { Go(n); FocusPage(n); return true; }
             }
             bool onResult = p == PApps && result != null;
             SearchBox box = onResult ? null : p == PApps ? search : p == PJunk ? junkSearch : p == PDisk ? diskSearch : p == PStart ? startSearch : null;
@@ -220,7 +229,8 @@ namespace GeekCleaner
                 string t = (string)items[i];
                 if (t == "-") { m.Items.Add(new ToolStripSeparator()); continue; }
                 var a = (Action)items[++i];
-                m.Items.Add(new ToolStripMenuItem(t, null, delegate { a(); }) { ForeColor = Theme.Text });
+                string[] tk = t.Split('\t');     // “文字\t快捷键”
+                m.Items.Add(new ToolStripMenuItem(tk[0], null, delegate { a(); }) { ForeColor = Theme.Text, ShortcutKeyDisplayString = tk.Length > 1 ? tk[1] : null });
             }
             m.Opening += delegate(object o, System.ComponentModel.CancelEventArgs e) { e.Cancel = !can(); };
             return m;
@@ -294,6 +304,7 @@ namespace GeekCleaner
             appsHead = new PageHead("应用", "");
             search = new SearchBox("搜索名称、用途或公司");
             search.Width = S(210);
+            search.List = lv;
             search.Box.TextChanged += delegate { FillList(); };
             var un = unBtn = Action("卸载", null, 1, delegate { DoUninstall(false); }, "运行程序自带的卸载，再清除残留");
             un.Can = () => lv.SelectedIndices.Count > 0;
@@ -306,7 +317,7 @@ namespace GeekCleaner
                 "-",
                 "检查全部更新", (Action)delegate { Winget("upgrade --include-unknown"); },
                 "继续清除留下的内容", (Action)ResumeClear,
-                "重新读取列表", (Action)LoadApps);
+                "重新读取列表\tF5", (Action)LoadApps);
             appsHead.Buttons(un, more, search);
 
             var bar = new Panel { Dock = DockStyle.Top, Height = S(42), BackColor = Theme.Bg };
@@ -360,7 +371,7 @@ namespace GeekCleaner
             lv.KeyDown += delegate(object o, KeyEventArgs e) { if (e.KeyCode == Keys.Delete && !isBusy) DoUninstall(false); };
 
             var menu = PopMenu(() => !isBusy && lv.SelectedItems.Count > 0,
-                "卸载", (Action)delegate { DoUninstall(false); },
+                "卸载\tDel", (Action)delegate { DoUninstall(false); },
                 "强制删除", (Action)delegate { DoUninstall(true); },
                 "更新", (Action)UpdateSelected,
                 "修改或修复", (Action)Modify,
@@ -444,8 +455,7 @@ namespace GeekCleaner
             SetKind(0);
             ListViewItem li;
             if (!itemMap.TryGetValue(a, out li)) return;
-            li.Selected = li.Focused = true;
-            li.EnsureVisible();
+            lv.Pick(li.Index);
             lv.Focus();
         }
 
@@ -522,6 +532,7 @@ namespace GeekCleaner
             string q = search.Box.Text.Trim();
             var keep = new HashSet<AppEntry>();
             foreach (ListViewItem li in lv.SelectedItems) keep.Add((AppEntry)li.Tag);
+            int at = -1;
             lv.BeginUpdate();
             lv.Items.Clear();
             itemMap.Clear();
@@ -531,10 +542,11 @@ namespace GeekCleaner
                 var li = new ListViewItem(Row(a)) { Tag = a };
                 lv.Items.Add(li);
                 itemMap[a] = li;
-                if (keep.Contains(a)) li.Selected = true;
+                if (keep.Contains(a)) { li.Selected = true; if (at < 0) at = lv.Items.Count - 1; }
             }
             lv.EndUpdate();
             lv.Fit();
+            if (at >= 0) { lv.SetAnchor(at); lv.EnsureVisible(at); }
             ShowDetail();
             UpdateAppsHead();
         }
@@ -730,11 +742,13 @@ namespace GeekCleaner
             string msg = all.Count > 1 ? NameList(all) + "\n\n" : "";
             if (normal.Count == 0) msg += "应用和它的数据会一起移除，不能恢复。";
             else if (force) msg += "不运行自带的卸载程序，直接找出它的文件、注册信息、服务和系统改动。\n清除前会列出来给你确认。";
+            else if (normal.All(a => string.IsNullOrWhiteSpace(a.UninstallString))) msg += "没有自带的卸载程序，直接找出它的文件、注册信息、服务和系统改动。\n清除前会列出来给你确认。";
             else msg += "先运行自带的卸载程序，再找出残留。\n清除残留前会列出来给你确认。";
+            if (store.Count > 0 && normal.Count > 0) msg += "\n\n商店应用会直接移除，不能恢复：\n" + NameList(store);
             if (normal.Any(a => a.Launcher == "Steam")) msg += force ? "\n\n不会动 Steam 和其他游戏。" : "\n\nSteam 游戏由 Steam 卸载，不会动 Steam 和其他游戏。";
             if (core.Count > 0) msg += "\n\n注意，这些不建议删：\n" + NameList(core) + "\n" + core[0].ImportanceWhy + "。";
             string title = (force ? "强制删除" : "卸载") + (all.Count > 1 ? " " + all.Count + " 个程序？" : "「" + all[0].Name + "」？");
-            if (!Dlg.Ask(this, title, msg, force ? "查找并列出" : normal.Count == 0 ? "永久移除" : "卸载", core.Count > 0 || normal.Count == 0)) return;
+            if (!Dlg.Ask(this, title, msg, force ? "查找并列出" : normal.Count == 0 ? "永久移除" : "卸载", core.Count > 0 || store.Count > 0)) return;
             if (!ConfirmPlatforms(normal)) return;
             CloseResult();
 

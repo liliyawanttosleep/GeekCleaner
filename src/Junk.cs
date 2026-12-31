@@ -132,9 +132,10 @@ namespace GeekCleaner
                 if (minAgeHours > 0 && (now - e.Modified).TotalHours < minAgeHours) continue;
                 string p = dir + "\\" + e.Name;
                 long n;
+                DateTime last;
                 if (pattern != null && !e.IsDir) lock (taken) if (!taken.Add(p)) continue;
                 if (!e.IsDir) AddItem(c, p, e.Size, e.Later);
-                else if (pattern == null) AddItem(c, p, FastDir.Size(p, ct, out n), e.Modified);
+                else if (pattern == null) { long s = FastDir.Size(p, ct, out n, out last); AddItem(c, p, s, last == DateTime.MinValue ? e.Modified : last); }
                 ct.ThrowIfCancellationRequested();
             }
         }
@@ -149,9 +150,10 @@ namespace GeekCleaner
                 {
                     lock (skipDirs) skipDirs.Add(path.TrimEnd('\\'));
                     Tick(path);
-                    long n, s = FastDir.Size(path, ct, out n);
+                    DateTime last;
+                    long n, s = FastDir.Size(path, ct, out n, out last);
                     ct.ThrowIfCancellationRequested();
-                    if (s > 0) AddItem(c, path, s, Directory.GetLastWriteTime(path));
+                    if (s > 0) AddItem(c, path, s, last == DateTime.MinValue ? Directory.GetLastWriteTime(path) : last);
                 }
             }
             catch (OperationCanceledException) { throw; }

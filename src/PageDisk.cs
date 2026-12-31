@@ -55,6 +55,7 @@ namespace GeekCleaner
             }
             diskSearch = new SearchBox("搜索文件名");
             diskSearch.SetBounds(bar.Width - S(210) - S(22), S(0), S(210), S(32));
+            diskSearch.List = diskList;
             diskSearch.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             diskSearch.Box.TextChanged += delegate
             {

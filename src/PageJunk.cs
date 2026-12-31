@@ -105,6 +105,7 @@ namespace GeekCleaner
 
             junkSearch = new SearchBox("搜索文件名");
             junkSearch.Width = S(210);
+            junkSearch.List = fileList;
             junkSearch.Box.TextChanged += delegate { FillJunkFiles(); };
             var top = new Panel { Dock = DockStyle.Top, Height = S(42), BackColor = Theme.Bg, Width = S(500) };
             top.Padding = new Padding(S(8), 0, 0, S(10));

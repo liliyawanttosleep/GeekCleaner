@@ -52,10 +52,11 @@ namespace GeekCleaner
             startHead = new PageHead("开机启动", "");
             startSearch = new SearchBox("搜索名称、用途或公司");
             startSearch.Width = S(210);
+            startSearch.List = startList;
             startSearch.Box.TextChanged += delegate { FillStart(); };
             startClear = Action("删除失效项", null, 1, delegate { DeleteMissingStart(); }, "要启动的程序已经不存在；删除前先备份");
             var more = More(
-                "重新读取", (Action)LoadStart,
+                "重新读取\tF5", (Action)LoadStart,
                 "打开任务管理器", (Action)delegate { try { Process.Start("taskmgr.exe", "/0 /startup"); } catch { } });
             startHead.Buttons(startClear, more, startSearch);
             startHead.Toggle(startClear, false);
@@ -137,12 +138,15 @@ namespace GeekCleaner
         {
             string q = startSearch.Box.Text.Trim();
             Func<StartupItem, bool> ok = it => q.Length == 0 || (it.Name + " " + (it.App != null ? it.App.Name : "") + " " + it.Function + " " + it.Publisher + " " + it.Command).IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0;
-            var on = startItems.Where(i => !i.Candidate && ok(i)).OrderBy(i => i.Missing ? 0 : i.Enabled ? 1 : 2).ThenBy(i => i.Keep).ThenBy(i => i.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
+            var svc = startItems.Where(i => i.IsService && ok(i)).OrderBy(i => i.App != null ? i.App.Name : i.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
+            var on = startItems.Where(i => !i.Candidate && !i.IsService && ok(i)).OrderBy(i => i.Missing ? 0 : i.Enabled ? 1 : 2).ThenBy(i => i.Keep).ThenBy(i => i.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
             var cand = startItems.Where(i => i.Candidate && ok(i)).OrderBy(i => i.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
             startList.BeginUpdate();
             startList.Items.Clear();
             if (on.Count > 0) startList.Items.Add(new ListViewItem(new[] { "", "", "", "" }) { Tag = "已登记的启动项  ·  " + on.Count + " 个" });
             foreach (var it in on) startList.Items.Add(StartRow(it));
+            if (svc.Count > 0) startList.Items.Add(new ListViewItem(new[] { "", "", "", "" }) { Tag = "后台服务和驱动  ·  " + svc.Count + " 个" });
+            foreach (var it in svc) startList.Items.Add(StartRow(it));
             if (cand.Count > 0) startList.Items.Add(new ListViewItem(new[] { "", "", "", "" }) { Tag = "其他程序，勾选后开机启动  ·  " + cand.Count + " 个" });
             foreach (var it in cand) startList.Items.Add(StartRow(it));
             startList.EndUpdate();
@@ -153,8 +157,8 @@ namespace GeekCleaner
 
         void UpdateStartHead()
         {
-            int on = startItems.Count(i => !i.Candidate && i.Enabled && !i.Missing), off = startItems.Count(i => !i.Candidate && !i.Enabled && !i.Missing);
-            int miss = startItems.Count(i => i.Missing), can = startItems.Count(i => !i.Candidate && i.Enabled && !i.Missing && !i.Keep && !i.Locked);
+            int on = startItems.Count(i => !i.Candidate && !i.IsService && i.Enabled && !i.Missing), off = startItems.Count(i => !i.Candidate && !i.Enabled && !i.Missing);
+            int miss = startItems.Count(i => i.Missing), can = startItems.Count(i => !i.Candidate && !i.IsService && i.Enabled && !i.Missing && !i.Keep && !i.Locked);
             startHead.Set("开机时会运行", on + " 个程序", (can > 0 ? "其中 " + can + " 个可以关掉。" : "") + "已禁用 " + off + " 个" + (miss > 0 ? "，失效 " + miss + " 个" : "") + "。取消勾选就不再开机启动，随时可以勾回来。");
             startHead.Toggle(startClear, miss > 0);
         }
@@ -169,6 +173,11 @@ namespace GeekCleaner
             string err;
             string act;
             if (it.Missing) { status.Text = "「" + it.Name + "」要启动的程序已不存在，请用「删除失效项」。"; return; }
+            if (it.IsService)
+            {
+                if (Dlg.Ask(this, "在 Windows 服务里更改", "「" + it.Name + "」是后台服务。直接关掉可能让它的程序不能用；不需要这个程序时，卸载会把服务一起移除。", "打开 Windows 服务", false)) Open("services.msc");
+                return;
+            }
             if (it.Candidate)
             {
                 err = StartupManager.Add(it);
@@ -225,7 +234,7 @@ namespace GeekCleaner
             var more = More(
                 "恢复上一次的程序", (Action)UndoAssoc,
                 "打开 Windows 设置", (Action)delegate { Open("ms-settings:defaultapps"); },
-                "重新读取", (Action)LoadAssoc);
+                "重新读取\tF5", (Action)LoadAssoc);
             assocHead.Buttons(set, other, more);
 
             typeList.Dock = DockStyle.Fill;

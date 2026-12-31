@@ -135,7 +135,7 @@ namespace GeekCleaner
             var old = g.SmoothingMode;
             g.SmoothingMode = SmoothingMode.AntiAlias;
             RectangleF rf = new RectangleF(r.X + 0.5f, r.Y + 0.5f, r.Width - 1, r.Height - 1);
-            if (state == 0) DrawRound(g, Color.FromArgb(96, 104, 128), rf, r.Width * 0.25f);
+            if (state == 0) DrawRound(g, Color.FromArgb(126, 134, 158), rf, r.Width * 0.25f);
             else
             {
                 FillRound(g, Accent, rf, r.Width * 0.25f);
@@ -292,11 +292,12 @@ namespace GeekCleaner
         // ---- 键盘：Tab 可以停留，空格 / 回车等于点击 ----
         bool focusable;
         protected void Focusable() { focusable = true; TabStop = true; SetStyle(ControlStyles.Selectable, true); }
-        protected void Ring(Graphics g, float rad)
+        protected void Ring(Graphics g, float rad) { Ring(g, rad, Theme.Accent2); }
+        protected void Ring(Graphics g, float rad, Color c)
         {
             if (!focusable || !Focused || !KeyNavFilter.On) return;
             using (var p = Theme.Round(new RectangleF(2, 2, Width - 5, Height - 5), rad - 1))
-            using (var pen = new Pen(Theme.Accent2, 2f)) g.DrawPath(pen, p);
+            using (var pen = new Pen(c, 2f)) g.DrawPath(pen, p);
         }
         protected override void OnGotFocus(EventArgs e) { base.OnGotFocus(e); if (focusable) Invalidate(); }
         protected override void OnLostFocus(EventArgs e) { base.OnLostFocus(e); if (focusable) Invalidate(); }
@@ -359,9 +360,9 @@ namespace GeekCleaner
             if (Kind == 1)
             {
                 Color bg = down ? Theme.Mix(Theme.Accent, Color.Black, 0.18f) : hot ? Theme.Mix(Theme.Accent, Color.White, 0.25f) : Theme.Accent;
-                if (!Enabled) bg = Theme.Mix(Theme.Accent, Theme.Bg, 0.65f);
+                if (!Enabled) bg = Theme.Mix(Theme.Accent, Theme.Bg, 0.75f);
                 Theme.FillRound(g, bg, r, rad);
-                fg = Color.FromArgb(5, 36, 29);
+                fg = Enabled ? Color.FromArgb(5, 36, 29) : Theme.Sub;
             }
             else if (Kind == 2)
             {
@@ -377,7 +378,7 @@ namespace GeekCleaner
             }
             Font tf = Kind == 1 ? Theme.UiBold : Theme.Ui;
             const TextFormatFlags fl = TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine;
-            Ring(g, rad);
+            Ring(g, rad, Kind == 1 ? Color.FromArgb(5, 36, 29) : Theme.Accent2);     // 绿底上用深色才看得清
             int tw = Text.Length == 0 ? 0 : TextRenderer.MeasureText(g, Text, tf, Size.Empty, fl).Width;
             int x = Math.Max(Theme.S(6), (Width - tw - (Glyph == null ? 0 : Theme.S(18) + (tw > 0 ? Theme.S(5) : 0))) / 2);
             if (Glyph != null)
@@ -442,6 +443,7 @@ namespace GeekCleaner
     class SearchBox : Flat
     {
         public readonly TextBox Box = new TextBox();
+        public DarkList List;     // 按向下或回车进入的结果列表
 
         public SearchBox(string cue)
         {
@@ -452,6 +454,14 @@ namespace GeekCleaner
             Box.Font = Theme.Ui;
             Box.GotFocus += delegate { Invalidate(); };
             Box.LostFocus += delegate { Invalidate(); };
+            Box.KeyDown += delegate(object o, KeyEventArgs e)
+            {
+                if (e.KeyCode != Keys.Down && e.KeyCode != Keys.Enter) return;
+                e.Handled = e.SuppressKeyPress = true;
+                if (List == null || !List.Pick(0)) return;
+                KeyNavFilter.On = true;
+                List.Focus();
+            };
             // 系统自带的占位文字太暗，自己画一个
             var hint = new Label { Text = cue, Font = Theme.Ui, ForeColor = Theme.Sub, BackColor = Theme.Panel, AutoSize = false, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, Cursor = Cursors.IBeam, UseMnemonic = false };
             hint.Click += delegate { Box.Focus(); };
@@ -695,6 +705,36 @@ namespace GeekCleaner
         protected override void OnClientSizeChanged(EventArgs e) { base.OnClientSizeChanged(e); Fit(); }
         protected override void OnColumnWidthChanged(ColumnWidthChangedEventArgs e) { base.OnColumnWidthChanged(e); Fit(); }
 
+        /// <summary>选中第 i 行（遇到分组标题就往下找），键盘位置和 Shift 多选的起点也放在这一行。</summary>
+        public bool Pick(int i)
+        {
+            while (i < Count && HeaderGetter != null && HeaderGetter(Items[i]) != null) i++;
+            if (i < 0 || i >= Count) return false;
+            SelectedIndices.Clear();
+            SelectedIndices.Add(i);
+            SetAnchor(i);
+            EnsureVisible(i);
+            return true;
+        }
+
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        static extern IntPtr SendMessage(IntPtr h, int msg, IntPtr w, IntPtr l);
+
+        /// <summary>把键盘位置放到第 i 行，不改变选择。</summary>
+        public void SetAnchor(int i)
+        {
+            Items[i].Focused = true;
+            SendMessage(Handle, 0x1043, IntPtr.Zero, (IntPtr)i);     // LVM_SETSELECTIONMARK
+        }
+
+        protected override void OnGotFocus(EventArgs e)
+        {
+            base.OnGotFocus(e);
+            try { if (KeyNavFilter.On && Count > 0 && FocusedItem == null) Items[0].Focused = true; } catch { }
+            Invalidate();
+        }
+        protected override void OnLostFocus(EventArgs e) { base.OnLostFocus(e); Invalidate(); }
+
         void InvalidateRow(int i)
         {
             try { if (i >= 0 && i < Count) Invalidate(GetItemRect(i)); } catch { }
@@ -721,6 +761,13 @@ namespace GeekCleaner
         protected override void OnKeyDown(KeyEventArgs e)
         {
             base.OnKeyDown(e);
+            if ((e.KeyCode == Keys.Down || e.KeyCode == Keys.Up) && Count > 0 && SelectedIndices.Count == 0)
+            {
+                // 还没选中时，第一下先选中当前行，而不是跳到下一行
+                Pick(FocusedItem == null ? 0 : FocusedItem.Index);
+                e.Handled = true;
+                return;
+            }
             if (e.KeyCode != Keys.Space || CheckToggle == null) return;
             // 多选时统一设为同一状态（以第一行的相反状态为准）
             bool first = true, target = true;
@@ -769,6 +816,15 @@ namespace GeekCleaner
             using (var b = new SolidBrush(sel ? Theme.Sel : hot ? Theme.Panel : Theme.Bg)) g.FillRectangle(b, r);
             using (var p = new Pen(Color.FromArgb(26, 29, 40))) g.DrawLine(p, r.Left, r.Bottom - 1, r.Right, r.Bottom - 1);
 
+            if (Focused && KeyNavFilter.On && (e.ItemState & ListViewItemStates.Focused) != 0)
+                using (var b = new SolidBrush(Theme.Accent2))
+                {
+                    g.FillRectangle(b, r.X, r.Y, r.Width, 2);
+                    g.FillRectangle(b, r.X, r.Bottom - 3, r.Width, 2);
+                    if (e.ColumnIndex == 0) g.FillRectangle(b, r.X, r.Y, 2, r.Height - 1);
+                    if (e.ColumnIndex == Columns.Count - 1) g.FillRectangle(b, r.Right - 2, r.Y, 2, r.Height - 1);
+                }
+
             int x = r.X + Theme.S(10);
             if (e.ColumnIndex == 0)
             {
@@ -800,7 +856,7 @@ namespace GeekCleaner
                 const TextFormatFlags f2 = TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding;
                 int mid = r.Y + r.Height / 2;
                 TextRenderer.DrawText(g, text, Theme.Ui, new Rectangle(tr.X, mid - Theme.S(18), tr.Width, Theme.S(19)), Theme.Text, f2 | TextFormatFlags.EndEllipsis);
-                TextRenderer.DrawText(g, second, Theme.Small, new Rectangle(tr.X, mid + Theme.S(2), tr.Width, Theme.S(17)), SubColor != null ? SubColor(e.Item) : Theme.Sub, f2 | TextFormatFlags.PathEllipsis);
+                TextRenderer.DrawText(g, second, Theme.Small, new Rectangle(tr.X, mid + Theme.S(2), tr.Width, Theme.S(17)), SubColor != null ? SubColor(e.Item) : Theme.Sub, f2 | (second.IndexOf('\\') >= 0 ? TextFormatFlags.PathEllipsis : TextFormatFlags.EndEllipsis));
                 return;
             }
             Color pill = PillColor != null ? PillColor(e.Item, e.ColumnIndex) : Color.Empty;
@@ -826,6 +882,13 @@ namespace GeekCleaner
         protected override void WndProc(ref Message m)
         {
             KeepScroll(ref m);
+            if (m.Msg == 0x7B && (int)m.LParam.ToInt64() == -1 && ContextMenuStrip != null && SelectedIndices.Count > 0)
+            {
+                // 用键盘打开菜单时，显示在选中行旁边
+                Rectangle row = GetItemRect(SelectedIndices[0]);
+                ContextMenuStrip.Show(this, new Point(Theme.S(60), Math.Max(0, Math.Min(row.Bottom, Height))));
+                return;
+            }
             if (m.Msg == 0x0083 && FillColumn >= 0) Theme.NoHScroll(m.HWnd); // WM_NCCALCSIZE
             base.WndProc(ref m);
             // 滚动条在布局/绘制过程中才出现时，事后再校正一次

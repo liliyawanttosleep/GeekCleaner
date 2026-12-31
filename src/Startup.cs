@@ -9,7 +9,7 @@ using Microsoft.Win32;
 
 namespace GeekCleaner
 {
-    enum StartSource { RunUser, RunMachine, RunMachine32, FolderUser, FolderCommon, Task, Store, None }
+    enum StartSource { RunUser, RunMachine, RunMachine32, FolderUser, FolderCommon, Task, Store, Service, None }
 
     /// <summary>一个开机启动项，或一个可以加入开机启动的程序（Candidate）。</summary>
     class StartupItem
@@ -38,10 +38,14 @@ namespace GeekCleaner
                     case StartSource.FolderCommon: return "启动文件夹，所有用户";
                     case StartSource.Task: return "计划任务";
                     case StartSource.Store: return "商店应用";
+                    case StartSource.Service: return "开机时，后台服务";
                     default: return "";
                 }
             }
         }
+
+        /// <summary>后台服务和驱动：只列出来，不在这里改。</summary>
+        public bool IsService { get { return Source == StartSource.Service; } }
 
         public string StateText { get { return Candidate ? "未启动" : Missing ? "已失效" : Enabled ? "开机启动" : "已禁用"; } }
     }
@@ -76,16 +80,23 @@ namespace GeekCleaner
             ReadFolder(list, CommonDir, Registry.LocalMachine, StartSource.FolderCommon);
             try { ReadTasks(list); } catch { }
             try { ReadStore(list, apps); } catch { }
+            try { ReadServices(list); } catch { }
 
             foreach (var it in list)
             {
                 if (it.App == null) it.App = Match(it.Exe, apps);
                 Describe(it);
+                // 放在别处、但和可疑程序出自同一家公司
+                if (it.App == null && !it.Keep && !it.Missing && !it.AddedByUs && !it.Locked && it.Publisher.Length > 0 && apps != null)
+                {
+                    var s = apps.FirstOrDefault(x => x.Suspect != null && string.Equals(x.Publisher, it.Publisher, StringComparison.OrdinalIgnoreCase));
+                    if (s != null) it.Advice = "和可疑的「" + s.Name + "」同一家公司";
+                }
             }
 
             // 可以加入开机启动的其他桌面程序
-            var used = new HashSet<string>(list.Where(i => i.Exe != null).Select(i => i.Exe), StringComparer.OrdinalIgnoreCase);
-            var usedApps = new HashSet<AppEntry>(list.Where(i => i.App != null).Select(i => i.App));
+            var used = new HashSet<string>(list.Where(i => i.Exe != null && !i.IsService).Select(i => i.Exe), StringComparer.OrdinalIgnoreCase);
+            var usedApps = new HashSet<AppEntry>(list.Where(i => i.App != null && !i.IsService).Select(i => i.App));
             if (apps != null)
                 foreach (var a in apps)
                 {
@@ -98,6 +109,39 @@ namespace GeekCleaner
                     list.Add(c);
                 }
             return list;
+        }
+
+        /// <summary>开机自动运行的第三方服务和驱动。Windows 目录里只列没有签名的。</summary>
+        static void ReadServices(List<StartupItem> list)
+        {
+            string win = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+            using (var root = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Services"))
+            {
+                if (root == null) return;
+                foreach (string n in root.GetSubKeyNames())
+                    try
+                    {
+                        using (var k = root.OpenSubKey(n))
+                        {
+                            object start = k == null ? null : k.GetValue("Start");
+                            if (!(start is int) || (int)start > 2) continue;     // 只要自动启动的
+                            string cmd = Sys.ServiceCommand(k);
+                            int bar = cmd.LastIndexOf(" | ", StringComparison.Ordinal);
+                            string s = (bar >= 0 ? cmd.Substring(bar + 3) : cmd).Trim();
+                            if (s.Length == 0) continue;
+                            if (s.StartsWith(@"\??\")) s = s.Substring(4);
+                            if (s.StartsWith(@"\SystemRoot\", StringComparison.OrdinalIgnoreCase)) s = win + s.Substring(11);
+                            else if (s.StartsWith(@"system32\", StringComparison.OrdinalIgnoreCase)) s = win + "\\" + s;
+                            string exe = ExeOf(s) ?? Util.Norm(Environment.ExpandEnvironmentVariables(s));
+                            if (exe == null || !File.Exists(exe)) continue;
+                            if (Util.IsUnder(exe, win) && Sys.IsSigned(exe)) continue;
+                            string name = k.GetValue("DisplayName") as string;
+                            if (string.IsNullOrEmpty(name) || name.StartsWith("@")) name = n;
+                            list.Add(new StartupItem { Name = name, Source = StartSource.Service, ValueName = n, Command = s, Exe = exe, Enabled = true, Hidden = Util.IsUnder(exe, win) });
+                        }
+                    }
+                    catch { }
+            }
         }
 
         static HashSet<string> OurValues()
@@ -353,7 +397,7 @@ namespace GeekCleaner
             }
             else if (it.AddedByUs) it.Advice = "你在这里加的";
             else if (it.Locked) it.Advice = "由系统策略控制，不能改";
-            else it.Advice = a != null && a.Suspect != null ? "可疑，建议卸载这个程序" : it.Hidden ? "伪装成系统任务，建议关掉" : it.Enabled ? "可以关掉" : "";
+            else it.Advice = a != null && a.Suspect != null ? "可疑，建议卸载这个程序" : it.Hidden ? "伪装成系统任务，建议关掉" : it.IsService ? (a != null ? "卸载「" + a.Name + "」时一起移除" : it.Hidden ? "在系统目录里但没有签名，请留意" : "") : it.Enabled ? "可以关掉" : "";
         }
 
         // ------------------------------------------------------------------

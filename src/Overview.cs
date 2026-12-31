@@ -47,7 +47,7 @@ namespace GeekCleaner
             var p = new PcInfo();
             Parallel.Invoke(
                 () => Safe(() => p.System()), () => Safe(() => p.Storage()), () => Safe(() => p.Settings()),
-                () => Safe(() => { p.StartCount = StartupManager.Scan(apps).Count(i => !i.Candidate && i.Enabled && !i.Missing); }));
+                () => Safe(() => { p.StartCount = StartupManager.Scan(apps).Count(i => !i.Candidate && !i.IsService && i.Enabled && !i.Missing); }));
             return p;
         }
 

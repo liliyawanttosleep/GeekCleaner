@@ -123,7 +123,7 @@ namespace GeekCleaner
 
         void SetAll(bool v)
         {
-            foreach (var i in items) i.Checked = v && i.Warn.Length == 0;   // 需要确认的项目只能逐个勾选
+            foreach (var i in items) if (!v) i.Checked = false; else if (i.Warn.Length == 0) i.Checked = true;   // 需要确认的项目只能逐个勾选；已经勾上的不动
             lv.Invalidate();
             UpdateSum();
         }

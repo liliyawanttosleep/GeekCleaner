@@ -143,7 +143,7 @@ namespace GeekCleaner
     {
         DiskStats st;
         readonly List<KeyValuePair<Rectangle, int>> zones = new List<KeyValuePair<Rectangle, int>>();   // 可点击的行：0–99 类型，100+ 新旧
-        int hot = -1, picked = -1;
+        int hot = -1, picked = -1, cur = -1;     // cur：键盘所在的行
         public event Action<int> Picked;
         static readonly string[] AgeNames = { "30 天内", "1 – 6 个月", "6 – 12 个月", "1 – 3 年", "3 年以上" };
         static readonly Color[] AgeColors = { Theme.Accent, Theme.Accent2, Theme.Violet, Theme.Warn, Theme.Danger };
@@ -174,10 +174,34 @@ namespace GeekCleaner
             base.OnMouseDown(e);
         }
 
+        // ---- 键盘：上下键移动，回车或空格筛选 ----
+        public AnalysisView() { Focusable(); AccessibleName = "按类型和时间筛选文件"; }
+        protected override bool IsInputKey(Keys k) { return k == Keys.Up || k == Keys.Down || base.IsInputKey(k); }
+        protected override void OnGotFocus(EventArgs e) { if (cur < 0 && zones.Count > 0) cur = zones[0].Value; base.OnGotFocus(e); }
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            int at = zones.FindIndex(z => z.Value == cur);
+            if (e.KeyCode == Keys.Up || e.KeyCode == Keys.Down)
+            {
+                if (zones.Count > 0) cur = zones[Math.Max(0, Math.Min(zones.Count - 1, at + (e.KeyCode == Keys.Up ? -1 : 1)))].Value;
+                e.Handled = true;
+                Invalidate();
+            }
+            else if ((e.KeyCode == Keys.Enter || e.KeyCode == Keys.Space) && at >= 0)
+            {
+                picked = cur == picked ? -1 : cur;
+                e.Handled = e.SuppressKeyPress = true;
+                Invalidate();
+                if (Picked != null) Picked(picked);
+            }
+            else base.OnKeyDown(e);
+        }
+
         void Zone(Graphics g, Rectangle r, int id)
         {
             zones.Add(new KeyValuePair<Rectangle, int>(r, id));
             if (id == picked || id == hot) Theme.FillRound(g, id == picked ? Theme.PanelHi : Theme.Panel, r, S(5));
+            if (id == cur && Focused && KeyNavFilter.On) Theme.DrawRound(g, Theme.Accent2, new Rectangle(r.X + 1, r.Y, r.Width - 3, r.Height - 1), S(5));
         }
 
         static int S(int v) { return Theme.S(v); }

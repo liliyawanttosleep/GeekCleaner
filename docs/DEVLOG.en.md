@@ -74,11 +74,12 @@ A Windows desktop tool, modelled on Geek Uninstaller, that (a) lists all install
 - Batches on the left, their files on the right; restore a batch, restore only selected files, or erase permanently.
 
 ### Startup page (0.7)
-- Sources: the `Run` keys of `HKCU`, `HKLM` and `HKLM WOW6432Node`; the current-user and all-users Startup folders (`.lnk` targets resolved); scheduled tasks with a logon or boot trigger (XML under `System32\Tasks`, `Microsoft` folder excluded); Store app startup tasks (`AppModel\SystemAppData\<family>\<task>\State`).
+- Sources: the `Run` keys of `HKCU`, `HKLM` and `HKLM WOW6432Node`; the current-user and all-users Startup folders (`.lnk` targets resolved); scheduled tasks with a logon or boot trigger (XML under `System32\Tasks`; under `Microsoft` only disguised ones: unsigned programs outside Windows); Store app startup tasks (`AppModel\SystemAppData\<family>\<task>\State`).
 - Registered items come first (invalid ones on top, then the running ones), other programs after them; **ticking one adds it to startup** (an `HKCU\...\Run` value, recorded in `HKCU\Software\GeekCleaner\AddedStartup`). A toggled row stays where it is.
 - Columns: program (function on the second line), state, how it starts, advice. Function and publisher come from the apps-page rule table or the exe's version info. Drivers, security, input and sync components are marked "keep" and disabling them asks for confirmation.
 - **Enable/disable uses the same mechanism as Task Manager**: `Run` keys and Startup folders get a `StartupApproved` binary value (first byte 02 enabled, 03 disabled, plus a timestamp), leaving the original entry untouched so it can be ticked back; scheduled tasks use `schtasks /Change /ENABLE|/DISABLE`; Store tasks change `State` (2 enabled, 1 disabled by user; 3 and 4 are policy-locked and left alone).
 - Items whose target no longer exists are marked "invalid"; "删除失效项" exports the registry value to `Backups\*.reg` and moves `.lnk` files to quarantine before removing them; invalid scheduled tasks are backed up and deleted (0.8).
+- Since 0.8 a separate group, "后台服务和驱动": auto-start third-party services; inside the Windows folder only unsigned ones. View only; clicking opens Windows Services. Startup items from the same company as a suspicious program say so.
 - `ExeOf` looks through `rundll32`, `cmd /c`, `explorer`, `wscript` and similar hosts to find the program actually started.
 
 ### Default apps page (0.7)
@@ -94,7 +95,8 @@ A Windows desktop tool, modelled on Geek Uninstaller, that (a) lists all install
 
 ### Shell
 - One key conclusion and one main button per page, the rest under "更多". Dark dialogs (`Dlg`) replace system message boxes; buttons name the action.
-- Keyboard: Tab and arrows (focus ring only while using the keyboard), Ctrl+1…8 pages, Ctrl+F search, F5 refresh, Esc cancel or back, Delete uninstall.
+- Keyboard: Tab and arrows (focus ring only while using the keyboard), Ctrl+1…8 pages, Ctrl+F search, F5 refresh, Esc cancel or back, Delete uninstall. Down or Enter in a search box goes to the first result; Ctrl+number puts the focus on the page's main list; the disk page legend can be filtered with the arrows and Enter.
+- Closing the window while removing or moving asks first and finishes the current file; a half-written copy left by a killed move is deleted at the next start (`Mover.Tidy`).
 - Icon generated from vector code (`Logo.Draw`). Manifest: `requireAdministrator`, DPI-aware, long paths.
 
 ## 3. Architecture
@@ -146,7 +148,9 @@ Keep this section honest when you update it.
 - Junk idle time uses the newer of modified and accessed time, which errs on the conservative side.
 - The quarantine occupies space on the original disk until purged after 7 days; purge it from the Quarantine window if space is needed now.
 - Sorting by content knows common keywords only; PDFs and images go by name.
-- The startup page does not list system services, drivers or tasks under the `Microsoft` folder; tracing during uninstall does check them.
+- Services and drivers on the startup page are view only.
+- "重新检查" always checks all drives.
+- Undecided leftovers are not brought up again after clicking "完成".
 - Default apps apply to the current Windows account. Except for formats with no user choice and no other candidate, the user has to confirm once on the Windows Settings page; Windows 10/11 requires this.
 - The Settings page differs between Windows versions; some have no "Set default" button at the top, so formats must be picked one by one.
 
@@ -157,8 +161,8 @@ Not commitments; pick as needed.
 
 - Dry-run mode writing a report instead of acting.
 - Proper names and icons for Store apps; more function rules.
-- Dark confirmation dialogs; English UI.
-- Duplicate files, empty folders; filter by clicking a donut slice; folder drill-down.
+- English UI.
+- Empty folders; an operation log; dependency folders of old code projects (`node_modules`, `venv`); a text size option.
 - CSV export; startup-time impact of each startup item.
 
 ## 7. Changelog
@@ -176,6 +180,11 @@ Not commitments; pick as needed.
 - Drive check rewritten: space and junk in one pass, started in the background at launch; sparse files and hard links are no longer over-counted (one 1 TB drive was off by about 100 GB).
 - Apps can be filtered by purpose and re-categorised; quarantine can restore selected files only; invalid scheduled tasks can be deleted.
 - **Fixed**: database `.log` files (e.g. `000020.log` in a browser's `IndexedDB`) were listed as old logs; 0.7 and earlier have this problem too (not ticked by default in 0.7).
+- **Second test round** (same ten roles, tasks and scoring, on a 0.8 test build older than `3416f22`): weighted median 82.0 / 100; removal 87, data safety 87, overview 77, looks 83, interaction 73, sorting 80, performance 84. Interaction is still lowest. Checked all ten simulated PCs: nine have 29 / 29 important files intact; one misses a personal `.bak` that the tester ticked for cleaning, still restorable from quarantine (such files have since moved to the "your call" tier). Later fixes were not scored again:
+  - Suspicious programs are described the same way on every page; force-deleting a Steam game also removes its `appmanifest`; a cancelled cleanup can be resumed from "更多"; deleted startup items go to quarantine.
+  - Folders on the disk page also list files, with action buttons on selection; overview suggestions name the drive; a folder's age is that of its newest file.
+  - Store apps default to "cancel", and a mixed uninstall says which ones cannot be restored.
+  - The test build had on-disk sizes and hard-link deduplication switched off so that hollow test files look big; the performance tester therefore saw 8202 GB on D. Measured with the real code: 416 / 419 GB.
 - Self-test code is no longer compiled into the release (`/define:SELFTEST` only in `tools/dev-build.bat`).
 
 ### 0.7 — Startup manager, default apps (2026-12-05)

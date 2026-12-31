@@ -662,7 +662,7 @@ namespace GeekCleaner
         {
             if (scan == null) { Dlg.Info(this, "先检查磁盘", scanning ? "磁盘正在检查，完成后再查找重复文件。" : "到「概况」点「检查」，完成后再查找重复文件。"); return; }
             // 1 MB 以下只比较文档、桌面、下载里的文档：其他地方的小文件常是成套的，重复是正常的
-            var files = scan.Drives.SelectMany(d => d.Files).Where(f => Personal(f) && (f.Size >= DiskScan.MinFile || f.Ctx == 2)).ToList();
+            var files = scan.Drives.SelectMany(d => d.Files).Where(f => Personal(f) && (f.Size >= DiskScan.MinFile || f.Ctx == 2) && f.Path.IndexOf(@"\steamapps\", StringComparison.OrdinalIgnoreCase) < 0).ToList();
             SetBusy(true, "正在比较文件…");
             CancellationToken tk = cts.Token;
             try { dups = await Task.Run(() => DupFinder.Find(files, Report, tk)); SetBusy(false, ""); }

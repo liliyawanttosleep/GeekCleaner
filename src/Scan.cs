@@ -120,8 +120,12 @@ namespace GeekCleaner
             finally { Marshal.FreeHGlobal(buf); }
         }
 
-        public static long Size(string dir, CancellationToken ct, out long files)
+        public static long Size(string dir, CancellationToken ct, out long files) { DateTime t; return Size(dir, ct, out files, out t); }
+
+        /// <param name="newest">里面最近一次改动的文件的时间；没有文件时是 MinValue。</param>
+        public static long Size(string dir, CancellationToken ct, out long files, out DateTime newest)
         {
+            long last = 0;
             long total = 0;
             files = 0;
             var stack = new Stack<string>();
@@ -135,9 +139,10 @@ namespace GeekCleaner
                 foreach (var e in l)
                 {
                     if (e.IsLink) continue;
-                    if (e.IsDir) stack.Push(d.TrimEnd('\\') + "\\" + e.Name); else { files++; if (e.Size > 0 && (ids == null || ids.Add(e.Id))) total += e.Size; }
+                    if (e.IsDir) stack.Push(d.TrimEnd('\\') + "\\" + e.Name); else { files++; if (e.Write > last) last = e.Write; if (e.Size > 0 && (ids == null || ids.Add(e.Id))) total += e.Size; }
                 }
             }
+            newest = last == 0 ? DateTime.MinValue : ToTime(last);
             return total;
         }
     }

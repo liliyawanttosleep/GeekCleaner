@@ -228,9 +228,9 @@ namespace GeekCleaner
 
             // ---- 9. 开机启动项（只读） ----
             var sitems = StartupManager.Scan(apps);
-            var sreal = sitems.Where(i => !i.Candidate).ToList();
+            var sreal = sitems.Where(i => !i.Candidate && !i.IsService).ToList();
             Info("开机启动项 " + sreal.Count + " 个（启用 " + sreal.Count(i => i.Enabled && !i.Missing) + "，禁用 " + sreal.Count(i => !i.Enabled) +
-                 "，失效 " + sreal.Count(i => i.Missing) + "），可加入的其他程序 " + sitems.Count(i => i.Candidate) + " 个");
+                 "，失效 " + sreal.Count(i => i.Missing) + "），可加入的其他程序 " + sitems.Count(i => i.Candidate) + " 个，后台服务 " + sitems.Count(i => i.IsService) + " 个（系统目录里没有签名的 " + sitems.Count(i => i.IsService && i.Hidden) + " 个）");
             foreach (var i in sreal.Take(60))
                 Info("  " + (i.Missing ? "失效" : i.Enabled ? "启用" : "禁用") + " | " + i.SourceText + " | " + i.Name + " | " + (i.Function.Length > 0 ? i.Function : "-") + " | " + i.Advice);
             Check(sreal.Count > 0, "读到了开机启动项");
