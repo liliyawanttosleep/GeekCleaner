@@ -233,7 +233,7 @@ namespace GeekCleaner
                 else
                 {
                     a.Category = "其他";     //KEEP
-                    a.Function = a.Description.Length > 0 && !Same(a.Description, a.Name) ? a.Description : L.T("用途未知");
+                    a.Function = a.Description.Length > 0 && !Same(a.Description, a.Name) ? a.Description : GroupOf(a) != "其他" ? Show(GroupOf(a)) : L.T("用途未知");     //KEEP2
                 }
                 // 规则命中的是笼统描述时，补上程序自己的文件说明
                 if (hit != null && a.Description.Length > 0 && !Same(a.Description, a.Name) && a.Description.Length <= 40 &&

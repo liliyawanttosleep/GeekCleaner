@@ -21,8 +21,8 @@ namespace GeekCleaner
         public static readonly Color[] Colors = {
             Color.FromArgb(139, 124, 255), Color.FromArgb(56, 189, 248), Color.FromArgb(244, 114, 182), Color.FromArgb(61, 245, 196),
             Color.FromArgb(255, 190, 110), Color.FromArgb(255, 138, 101), Color.FromArgb(96, 165, 250), Color.FromArgb(250, 204, 21),
-            Color.FromArgb(52, 211, 153), Color.FromArgb(255, 107, 129), Color.FromArgb(120, 130, 160), Color.FromArgb(128, 138, 168),
-            Color.FromArgb(118, 124, 148), Color.FromArgb(148, 163, 184)
+            Color.FromArgb(52, 211, 153), Color.FromArgb(255, 107, 129), Color.FromArgb(92, 108, 190), Color.FromArgb(142, 150, 176),
+            Color.FromArgb(84, 92, 116), Color.FromArgb(190, 148, 120)
         };
         static readonly Dictionary<string, int> map = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
 
@@ -143,19 +143,31 @@ namespace GeekCleaner
     {
         DiskStats st;
         readonly List<KeyValuePair<Rectangle, int>> zones = new List<KeyValuePair<Rectangle, int>>();   // 可点击的行：0–99 类型，100+ 新旧
-        int hot = -1, picked = -1, cur = -1;     // cur：键盘所在的行
+        int hot = -1, picked = -1, age = -1, cur = -1;     // cur：键盘所在的行
         public event Action<int> Picked;
-        static readonly string[] AgeNames = { L.T("30 天内"), L.T("1 – 6 个月"), L.T("6 – 12 个月"), L.T("1 – 3 年"), L.T("3 年以上") };
-        static Color[] AgeColors { get { return new[] { Theme.Accent, Theme.Accent2, Theme.Violet, Theme.Warn, Theme.Danger }; } }
+        static readonly string[] AgeNames = { L.T("30 天内"), L.T("1 – 6 个月"), L.T("6 – 12 个月"), L.T("1 – 3 年"), L.T("3 年以上"), L.T("半年以上合计") };
+        static Color[] AgeColors { get { return new[] { Theme.Accent, Theme.Accent2, Theme.Violet, Theme.Warn, Theme.Danger, Theme.Sub }; } }
 
         public DiskStats Stats
         {
             get { return st; }
-            set { st = value; picked = -1; Invalidate(); }
+            set { st = value; picked = age = -1; Invalidate(); }
         }
 
-        /// <summary>当前筛选：-1 没有，0–99 文件类型，100 起为新旧分段。</summary>
-        public int Current { get { return picked; } set { picked = value; Invalidate(); } }
+        /// <summary>当前筛选：文件类型和新旧可以同时选；-1 表示不限。</summary>
+        public int Current { get { return picked; } }
+        public int Age { get { return age; } }
+        public void Clear() { picked = age = -1; Invalidate(); }
+
+        /// <summary>新旧分段 5 是“半年以上”，包含 2、3、4。</summary>
+        public static bool InAge(FileStat f, int a) { return a < 0 || (a == 5 ? f.Age >= 2 : f.Age == a); }
+
+        void Toggle(int z)
+        {
+            if (z >= 100) age = age == z - 100 ? -1 : z - 100; else picked = z == picked ? -1 : z;
+            Invalidate();
+            if (Picked != null) Picked(z);
+        }
 
         public static string NameOf(int zone) { return zone >= 100 ? AgeNames[zone - 100] : FileCats.Names[zone]; }
 
@@ -170,7 +182,7 @@ namespace GeekCleaner
         protected override void OnMouseDown(MouseEventArgs e)
         {
             int h = Hit(e.Location);
-            if (h >= 0) { picked = h == picked ? -1 : h; Invalidate(); if (Picked != null) Picked(picked); }
+            if (h >= 0) Toggle(h);
             base.OnMouseDown(e);
         }
 
@@ -189,10 +201,8 @@ namespace GeekCleaner
             }
             else if ((e.KeyCode == Keys.Enter || e.KeyCode == Keys.Space) && at >= 0)
             {
-                picked = cur == picked ? -1 : cur;
                 e.Handled = e.SuppressKeyPress = true;
-                Invalidate();
-                if (Picked != null) Picked(picked);
+                Toggle(cur);
             }
             else base.OnKeyDown(e);
         }
@@ -200,7 +210,8 @@ namespace GeekCleaner
         void Zone(Graphics g, Rectangle r, int id)
         {
             zones.Add(new KeyValuePair<Rectangle, int>(r, id));
-            if (id == picked || id == hot) Theme.FillRound(g, id == picked ? Theme.PanelHi : Theme.Panel, r, S(5));
+            bool on = id == picked || id - 100 == age && age >= 0;
+            if (on || id == hot) Theme.FillRound(g, on ? Theme.PanelHi : Theme.Panel, r, S(5));
             if (id == cur && Focused && KeyNavFilter.On) Theme.DrawRound(g, Theme.Accent2, new Rectangle(r.X + 1, r.Y, r.Width - 3, r.Height - 1), S(5));
         }
 
@@ -265,18 +276,18 @@ namespace GeekCleaner
             int ay = top + side + S(18);
             TextRenderer.DrawText(g, L.T("多久没改动"), Theme.UiBold, new Rectangle(S(2), ay, w, S(18)), Theme.Sub, fl);
             ay += S(24);
-            long amax = Math.Max(1, st.AgeSize.Max());
+            var ages = st.AgeSize.Take(5).Concat(new[] { st.AgeSize[2] + st.AgeSize[3] + st.AgeSize[4] }).ToArray();
             int lab = S(86), val = S(124), ah = S(26);
-            for (int i = 0; i < 5; i++)
+            for (int i = 0; i < 6; i++)
             {
                 int y = ay + i * ah;
                 Zone(g, new Rectangle(-S(2), y - S(2), w + S(4), ah), 100 + i);
                 TextRenderer.DrawText(g, AgeNames[i], Theme.Ui, new Rectangle(S(2), y, lab, ah - S(4)), Theme.Text, fl);
                 RectangleF bar = new RectangleF(lab + S(6), y + S(6), w - lab - val - S(14), S(8));
                 Theme.FillRound(g, Theme.PanelHi, bar, bar.Height / 2);
-                float frac = (float)st.AgeSize[i] / amax;
+                float frac = (float)((double)ages[i] / Math.Max(1, st.Bytes));
                 if (frac > 0) Theme.FillRound(g, AgeColors[i], new RectangleF(bar.X, bar.Y, Math.Max(bar.Height, bar.Width * frac), bar.Height), bar.Height / 2);
-                string t = Util.FormatSize(st.AgeSize[i]) + "  ·  " + (100.0 * st.AgeSize[i] / Math.Max(1, st.Bytes)).ToString("0") + "%";
+                string t = Util.FormatSize(ages[i]) + "  ·  " + (100.0 * ages[i] / Math.Max(1, st.Bytes)).ToString("0") + "%";
                 TextRenderer.DrawText(g, t, Theme.Small, new Rectangle(w - val, y, val, ah - S(4)), Theme.Sub, fl | TextFormatFlags.Right);
             }
         }

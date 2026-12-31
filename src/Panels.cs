@@ -177,7 +177,7 @@ namespace GeekCleaner
         async void RestoreBatch()
         {
             var b = CurBatch();
-            if (b == null || !Dlg.Ask(this, L.F("恢复「{0}」？", b.Label), L.F("{0} 项会放回原处；原位置已有同名内容的不覆盖。{1}", (b.Entries.Count + b.Actions.Count), (b.Actions.Any(x => x[1] == "reg") ? L.T("\n其中的开机启动、服务和系统改动会重新生效。") : "")), L.T("恢复"), false)) return;
+            if (b == null || !Dlg.Ask(this, L.F("恢复「{0}」？", b.Label), L.F("{0} 项会放回原处；原位置已有同名内容的不覆盖。{1}", (b.Entries.Count + b.Actions.Count), (b.Actions.Any(x => x[1] == "reg") ? L.T("\n其中的开机启动、服务和系统改动会重新生效。\n软件自带的卸载程序删掉的文件不在恢复区，还要用的话请重新安装。") : "")), L.T("恢复"), false)) return;
             await DoRestore(b, null);
         }
 

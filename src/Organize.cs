@@ -156,6 +156,20 @@ namespace GeekCleaner
                 catch { }     // 正在被另一个窗口使用
         }
 
+        /// <summary>这次移动的文件后来又被移动过：返回那些更晚的记录，从最晚的开始。要按这个顺序先撤销它们。</summary>
+        public static List<MoveLog> After(MoveLog m)
+        {
+            var at = new HashSet<string>(m.Pairs.Select(p => p[1]), StringComparer.OrdinalIgnoreCase);
+            var res = new List<MoveLog>();
+            foreach (var l in Logs().Where(x => string.CompareOrdinal(x.File, m.File) > 0).OrderBy(x => x.File, StringComparer.Ordinal))
+            {
+                if (!l.Pairs.Any(p => at.Contains(p[0]))) continue;
+                foreach (var p in l.Pairs) at.Add(p[1]);
+                res.Insert(0, l);
+            }
+            return res;
+        }
+
         /// <summary>撤销一次移动，返回没能放回的说明。全部放回后删除记录。</summary>
         public static List<string> Undo(MoveLog m, Action<string> progress)
         {
@@ -194,9 +208,11 @@ namespace GeekCleaner
             T(L.T("证件和证明"), @"身份证|护照|签证|驾照|证明|成绩单|证书|passport|(?<![a-z])visa(?![a-z])|transcript|certificate|i-?20(?!\d)"),
             T(L.T("课程和作业"), @"作业|课件|习题|试卷|考试|实验报告|讲义|课程|homework|(?<![a-z])hw\s?_?\d|assignment|lecture|(?<![a-z])(exam|quiz|midterm|final)(?![a-z])|syllabus"),
             T(L.T("论文和文献"), @"论文|文献|摘要|参考文献|thesis|dissertation|arxiv|(?<![a-z])(paper|abstract|references)(?![a-z])"),
-            T(L.T("说明和教程"), @"说明书|使用说明|教程|手册|指南|manual|(?<![a-z])guide|readme|tutorial"),
+            T(L.T("说明和教程"), @"说明书|使用说明|说明文档|教程|手册|指南|manual|(?<![a-z])guide|readme|tutorial"),
+            T(L.T("旅行和生活"), @"旅行|旅游|行程|攻略|购物|菜谱|食谱|机票|酒店|装修|体检|病历|itinerary|(?<![a-z])(trip|travel|recipe|shopping)(?![a-z])"),
+            T(L.T("账号和密码"), @"账号|密码|口令|password|(?<![a-z])(account|login)s?(?![a-z])"),
             T(L.T("工作文档"), @"会议|纪要|[日周月]报|方案|计划|报告|总结|策划|预算|meeting|report|proposal|(?<![a-z])plan(?![a-z])|budget"),
-            T(L.T("笔记"), @"笔记|日记|备忘|待办|清单|摘抄|书单|灵感|(?<![a-z])notes?(?![a-z])|todo|memo")
+            T(L.T("笔记"), @"笔记|日记|备忘|待办|清单|摘抄|书单|灵感|代码片段|snippet|(?<![a-z])notes?(?![a-z])|todo|memo")
         };
 
         public static IEnumerable<string> TopicNames { get { return Topics.Select(t => t.Folder).Concat(new[] { L.T("图片"), L.T("视频"), L.T("压缩包"), L.T("其他") }); } }
@@ -240,7 +256,7 @@ namespace GeekCleaner
                 // 单个的程序不动：桌面图标、任务栏可能正指着它。安装包可以归类
                 if (ext == ".dll" || ext == ".sys" || (ext == ".exe" || ext == ".msi" || ext == ".bat" || ext == ".cmd") && !Installer.IsMatch(e.Name)) continue;
                 string folder;
-                if (mode == 2) { folder = L.F("{0} 年", e.Modified.Year); why = L.F("修改于 {0}", e.Modified.ToString("yyyy-MM-dd")); }
+                if (mode == 2) { folder = L.F("{0}年", e.Modified.Year); why = L.F("修改于 {0}", e.Modified.ToString("yyyy-MM-dd")); }
                 else if (mode == 3)
                 {
                     root = Home(cat);
@@ -280,7 +296,7 @@ namespace GeekCleaner
         {
             why = "";
             if (cat != 3) { why = FileCats.Names[cat]; return TypeFolder(name, ext, cat); }
-            string bare = Path.GetFileNameWithoutExtension(name).Replace('_', ' '), text = null;
+            string bare = Regex.Replace(name, @"(\.(old|bak|orig|backup))?(\.\w{1,5})?(\.(old|bak|orig|backup))?$", "", RegexOptions.IgnoreCase).Replace('_', ' '), text = null;
             foreach (var t in Topics)
             {
                 var m = t.Re.Match(bare);
@@ -476,7 +492,7 @@ namespace GeekCleaner
     {
         readonly Panel pageOrg = new Panel(), orgBar = new Panel();
         PageHead orgHead;
-        Btn orgDo, orgUndo, orgTo, orgTargetBtn, orgFind;
+        Btn orgDo, orgNext, orgOne, orgUndo, orgTo, orgTargetBtn, orgFind;
         Label orgWhere, orgHow;
         string orgName = L.T("桌面");
         class OrgGroup { public string Text; public List<MoveItem> Items; }
@@ -487,17 +503,23 @@ namespace GeekCleaner
         List<DupGroup> dups;
         List<FileStat> moveCustom;
         int orgMode, orgWay, orgKind, orgGen;
-        string orgDir, orgBlocked, moveTo, orgNote;
-        bool orgBusy;
+        string orgDir, orgBlocked, moveTo, moveRoot, orgNote, orgShown;
+        bool orgBusy, orgBack;
+        readonly HashSet<string> orgOff = new HashSet<string>(StringComparer.OrdinalIgnoreCase);     // 用户取消勾选的，换分法后仍然不勾
+        readonly Dictionary<string, string> orgPick = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);     // “分法|文件” → 用户改选的文件夹
 
         void BuildOrg()
         {
             orgDir = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
             orgHead = new PageHead(L.T("整理文件"), "");
             orgDo = Action(L.T("移动"), null, 1, delegate { OrgRun(); }, null);
-            orgUndo = Action(L.T("撤销"), null, 0, delegate { ShowUndo(); }, L.T("把以前整理或搬走的文件放回原处"));
-            orgTo = Action(L.T("改放到…"), null, 0, delegate { RegroupMenu(); }, null);
-            orgHead.Buttons(orgDo, orgTo, orgUndo);
+            orgUndo = Action(L.T("撤销") + "  ▾", null, 0, delegate { ShowUndo(); }, L.T("把以前整理或搬走的文件放回原处"));
+            orgTo = Action(L.T("改放到…"), null, 0, delegate { RegroupMenu(false); }, null);
+            orgNext = NextStep();
+            orgOne = Action(L.T("每组只留一份"), null, 1, delegate { foreach (var d in dups) for (int i = 0; i < d.Files.Count; i++) d.Files[i].Checked = i > 0; orgList.Invalidate(); UpdateOrgHead(); }, L.T("替你勾选多余的：留下的优先是不在下载、桌面里的，名字不带“副本”的，最早的"));
+            orgHead.Buttons(orgDo, orgNext, orgOne, orgTo, orgUndo);
+            orgHead.Toggle(orgOne, false);
+            orgHead.Toggle(orgNext, false);
             orgHead.Toggle(orgTo, false);
 
             orgBar.Dock = DockStyle.Top;
@@ -566,7 +588,7 @@ namespace GeekCleaner
             };
             orgList.HeaderGetter = li => { var h = li.Tag as OrgGroup; return h == null ? null : h.Text; };
             orgList.HeaderCheck = li => { var h = li.Tag as OrgGroup; if (h == null || h.Items == null) return -1; int n = h.Items.Count(i => i.Checked); return n == 0 ? 0 : n == h.Items.Count ? 1 : 2; };
-            orgList.HeaderToggle = li => { var h = li.Tag as OrgGroup; if (h == null || h.Items == null || isBusy) return; bool all = h.Items.All(i => i.Checked); foreach (var i in h.Items) i.Checked = !all; UpdateOrgHead(); };
+            orgList.HeaderToggle = li => { var h = li.Tag as OrgGroup; if (h == null || h.Items == null || isBusy) return; bool all = h.Items.All(i => i.Checked); foreach (var i in h.Items) Tick(i, !all); UpdateOrgHead(); };
             orgList.SelectedIndexChanged += delegate { OrgButtons(); };
             orgList.VirtualItemsSelectionRangeChanged += delegate { OrgButtons(); };
             orgList.SubGetter = li =>
@@ -582,7 +604,7 @@ namespace GeekCleaner
                 if (isBusy) return;
                 var m = li.Tag as MoveItem;
                 var d = li.Tag as DupFile;
-                if (m != null) m.Checked = !m.Checked;
+                if (m != null) Tick(m, !m.Checked);
                 if (d != null)
                 {
                     if (!d.Checked && d.G.Files.Count(f => !f.Checked) <= 1) { status.Text = L.T("每组至少保留一份。"); return; }
@@ -592,7 +614,10 @@ namespace GeekCleaner
                 UpdateOrgHead();
             };
             orgList.DoubleClick += delegate { RevealOrg(); };
-            orgList.ContextMenuStrip = PopMenu(() => orgList.SelectedIndices.Count > 0, L.T("打开所在位置"), (Action)RevealOrg);
+            orgList.ContextMenuStrip = PopMenu(() => orgList.SelectedIndices.Count > 0, L.T("改放到…"), (Action)delegate { RegroupMenu(true); }, L.T("打开所在位置"), (Action)RevealOrg);
+            orgList.ContextMenuStrip.Opening += delegate { orgList.ContextMenuStrip.Items[0].Visible = orgMode == 0 && orgWay != 3 && OrgSel().Count > 0; };
+            // 点「移到」一栏可以直接改
+            orgList.MouseUp += delegate(object o, MouseEventArgs e) { var h = orgList.HitTest(e.Location); if (e.Button == MouseButtons.Left && ModifierKeys == Keys.None && orgMode == 0 && orgWay != 3 && !isBusy && h.Item != null && h.Item.SubItems.IndexOf(h.SubItem) == 1 && OrgSel().Count > 0) RegroupMenu(true); };
 
             var wrap = Wrap();
             wrap.Controls.Add(orgList);
@@ -627,6 +652,7 @@ namespace GeekCleaner
             foreach (Chip c in orgPlaces.Concat(orgWays)) c.Visible = m == 0;
             orgFind.Visible = m == 1;
             orgTargetBtn.Visible = m == 2;
+            orgUndo.Say(m == 1 ? L.T("去恢复区找回") : L.T("撤销") + "  ▾");
             foreach (Chip c in orgKinds) c.Visible = m == 2 && moveCustom == null;
             orgList.Columns[1].Text = m == 1 ? L.T("处理") : L.T("移到");
             FlowOrg();
@@ -680,7 +706,7 @@ namespace GeekCleaner
         }
 
         /// <summary>分得不对时，把选中的文件改放到别的文件夹。</summary>
-        void RegroupMenu()
+        void RegroupMenu(bool atMouse)
         {
             var sel = OrgSel();
             if (sel.Count == 0) return;
@@ -688,17 +714,23 @@ namespace GeekCleaner
             var have = plan.Select(p => p.Group).Distinct().ToList();
             Action<string> add = delegate(string g)
             {
-                m.Items.Add(new ToolStripMenuItem(g, null, delegate
-                {
-                    foreach (var i in sel) { i.Group = g; i.To = Path.Combine(orgDir, g, NameOf(i.From)); i.Why = L.T("你选的文件夹"); i.Checked = true; }
-                    plan = plan.OrderBy(i => i.Group, StringComparer.CurrentCultureIgnoreCase).ThenBy(i => i.From, StringComparer.CurrentCultureIgnoreCase).ToList();
-                    FillOrg();
-                }) { ForeColor = Theme.Text });
+                m.Items.Add(new ToolStripMenuItem(g, null, delegate { Regroup(sel, g); }) { ForeColor = Theme.Text });
             };
             foreach (string g in have) add(g);
             m.Items.Add(new ToolStripSeparator());
             foreach (string g in Sorter.TopicNames.Where(t => !have.Contains(t))) add(g);
-            m.Show(orgTo, new Point(orgTo.Width, orgTo.Height + S(4)), ToolStripDropDownDirection.BelowLeft);
+            m.Items.Add(new ToolStripSeparator());
+            m.Items.Add(new ToolStripMenuItem(L.T("新文件夹…"), null, delegate { string g = Dlg.Input(this, L.T("放到新文件夹"), L.T("起个名字，会建在当前文件夹里。"), L.T("确定")); if (g != null) Regroup(sel, g); }) { ForeColor = Theme.Text });
+            if (atMouse) m.Show(Cursor.Position); else m.Show(orgTo, new Point(orgTo.Width, orgTo.Height + S(4)), ToolStripDropDownDirection.BelowLeft);
+        }
+
+        void Regroup(List<MoveItem> sel, string g)
+        {
+            foreach (var i in sel) { i.Group = g; i.To = Path.Combine(orgDir, g, NameOf(i.From)); i.Why = L.T("你选的文件夹"); orgPick[orgWay + "|" + i.From] = g; Tick(i, true); }
+            plan = SortPlan(plan);
+            FillOrg();
+            int at = orgRows.IndexOf(sel[0]);     // 停在刚才改的文件上，不跳回顶部
+            if (at >= 0) try { orgList.EnsureVisible(orgRows.Count - 1); orgList.EnsureVisible(Math.Max(0, at - 1)); orgList.SelectedIndices.Add(at); } catch { }
         }
 
         List<MoveItem> OrgSel()
@@ -772,9 +804,19 @@ namespace GeekCleaner
             if (g != orgGen) return;
             orgBusy = false;
             orgBlocked = why;
-            plan = l;
+            foreach (var i in l)
+            {
+                string to;
+                if (orgOff.Contains(i.From)) i.Checked = false;
+                if (way != 3 && orgPick.TryGetValue(way + "|" + i.From, out to)) { i.Group = to; i.To = Path.Combine(dir, to, NameOf(i.From)); i.Why = L.T("你选的文件夹"); }
+            }
+            plan = way == 3 ? l : SortPlan(l);
             FillOrg();
         }
+
+        static List<MoveItem> SortPlan(List<MoveItem> l) { return l.OrderBy(i => i.Group, StringComparer.CurrentCultureIgnoreCase).ThenBy(i => i.From, StringComparer.CurrentCultureIgnoreCase).ToList(); }
+
+        void Tick(MoveItem m, bool on) { m.Checked = on; if (orgMode != 0) return; if (on) orgOff.Remove(m.From); else orgOff.Add(m.From); }
 
         void PlanMove()
         {
@@ -790,7 +832,7 @@ namespace GeekCleaner
                 foreach (var f in (moveCustom ?? MoveCandidates(orgKind)).Where(f => !f.Path.StartsWith(to, StringComparison.OrdinalIgnoreCase)))
                 {
                     string root = Path.GetPathRoot(f.Path), rel = Util.IsUnder(f.Path, prof) ? f.Path.Substring(prof.Length).TrimStart('\\') : f.Path.Substring(root.Length);
-                    plan.Add(new MoveItem { From = f.Path, To = Path.Combine(to, L.F("从 {0} 盘搬来", root.TrimEnd('\\', ':').Substring(Math.Max(0, root.TrimEnd('\\', ':').Length - 1))), rel), Size = f.Size, Why = L.F("{0}没改动", JunkItem.Ago((int)(DateTime.Now - f.Modified).TotalDays)) });
+                    plan.Add(new MoveItem { From = f.Path, To = Path.Combine(moveRoot = Path.Combine(to, L.F("从 {0} 盘搬来", root.TrimEnd('\\', ':').Substring(Math.Max(0, root.TrimEnd('\\', ':').Length - 1)))), rel), Size = f.Size, Why = L.F("{0}没改动", JunkItem.Ago((int)(DateTime.Now - f.Modified).TotalDays)) });
                 }
             }
             FillOrg();
@@ -810,7 +852,7 @@ namespace GeekCleaner
         {
             if (scan == null) { Dlg.Info(this, L.T("先检查磁盘"), scanning ? L.T("磁盘正在检查，完成后再查找重复文件。") : L.T("到「首页」点「检查」，完成后再查找重复文件。")); return; }
             // 1 MB 以下只比较文档、桌面、下载里的文档：其他地方的小文件常是成套的，重复是正常的
-            var files = scan.Drives.SelectMany(d => d.Files).Where(f => Personal(f) && (f.Size >= DiskScan.MinFile || f.Ctx == 2) && f.Path.IndexOf(@"\steamapps\", StringComparison.OrdinalIgnoreCase) < 0).ToList();
+            var files = scan.Drives.SelectMany(d => d.Files).Where(f => Personal(f) && (f.Size >= DiskScan.MinFile || f.Ctx == 2 || f.Cat == 3 && f.Area == DiskStats.AUser) && f.Path.IndexOf(@"\steamapps\", StringComparison.OrdinalIgnoreCase) < 0).ToList();
             SetBusy(true, L.T("正在比较文件…"));
             CancellationToken tk = cts.Token;
             try { dups = await Task.Run(() => DupFinder.Find(files, Report, tk)); SetBusy(false, ""); }
@@ -856,6 +898,12 @@ namespace GeekCleaner
             orgDo.Say(orgMode == 1 ? L.T("移到恢复区") : L.F(orgMode == 2 ? L.T("搬走 {0} 个") : L.T("移动 {0} 个"), n));
             string note = orgNote;
             orgNote = null;
+            orgShown = note;
+            bool back = orgBack;      // 刚撤销完：主按钮仍是「移动」，不是「看下一步」
+            if (note != null) orgBack = false;
+            orgHead.Toggle(orgNext, note != null && !back);
+            orgHead.Toggle(orgOne, note == null && n == 0 && orgMode == 1 && dups != null && dups.Count > 0);
+            if (note != null && !back) orgHead.Toggle(orgDo, false);
             if (note != null) { orgHead.Set(L.T("完成"), "", note); return; }
             if (orgMode == 0)
             {
@@ -867,7 +915,7 @@ namespace GeekCleaner
             {
                 if (dups == null) orgHead.Set(L.T("重复文件"), "", L.T("查找内容完全相同的个人文件。不看程序、游戏和代码项目。"));
                 else if (dups.Count == 0) orgHead.Set(L.T("没有重复文件"), "", L.T("个人文件里没有内容相同的。"));
-                else orgHead.Set(L.T("可以省出"), OverviewView.Short(size), L.F("{0} 组可能重复，每组留一份。处理前会逐字节核对，不一样的不动。", dups.Count));
+                else orgHead.Set(size > 0 ? L.T("可以省出") : L.T("重复文件"), size > 0 ? OverviewView.Short(size) : L.F("{0} 组", dups.Count), size == 0 ? L.T("名字不同，没有替你勾选。可以逐个勾，或点「每组只留一份」。") : L.F("{0} 组内容相同，每组留一份。范围：1 MB 以上的个人文件，和桌面、文档、下载里的文档。", dups.Count));
             }
             else
             {
@@ -896,9 +944,9 @@ namespace GeekCleaner
                 long free = 0;
                 try { free = new DriveInfo(where).AvailableFreeSpace; } catch { }
                 if (free < size + (1L << 30)) { Dlg.Info(this, L.T("空间不够"), L.F("{0}只剩 {1}，要搬的有 {2}。请少选几个。", L.DriveCap(where), OverviewView.Short(free), OverviewView.Short(size))); return; }
-                text = L.F("放到 {0}，保持原来的文件夹结构。\n每个文件复制后逐字节核对，一致才删除原来的。", string.Join("\\", sel[0].To.Split('\\').Take(2).ToArray()));
+                text = L.F("放到 {0}，保持原来的文件夹结构。\n每个文件复制后逐字节核对，一致才删除原来的。", moveRoot);
             }
-            else text = L.F("{0}\n\n不覆盖同名文件，可以撤销。", string.Join("\n", sel.GroupBy(p => p.Group).Take(10).Select(g => L.F("· {0}　{1}", g.Key, L.F(L.T("{0} 个"), g.Count()))).ToArray()));
+            else text = L.F("{0}\n\n不覆盖同名文件，可以撤销。", string.Join("\n", sel.GroupBy(p => p.Group).Select(g => L.F("· {0}　{1}", g.Key, L.F(L.T("{0} 个"), g.Count()))).ToArray()));
             if (!Dlg.Ask(this, L.F(far ? L.T("搬走 {0} 个文件？") : L.T("移动 {0} 个文件？"), sel.Count), text, far ? L.T("搬走") : L.T("移动"), false)) return;
             Change(L.T("正在移动…"));
             CancellationToken tk = cts.Token;
@@ -912,7 +960,7 @@ namespace GeekCleaner
             moveCustom = null;
             if (scan != null) { ScanChanged(); RunScan(); }     // 文件换了地方，在后台重新检查
             orgNote = L.F("{0}。点「撤销」可以放回原处。", (r.Canceled ? L.T("已取消，") : "") + L.F(far ? L.T("搬走 {0} 个文件") : L.T("移动 {0} 个文件"), r.Done) + (r.Failed.Count > 0 ? L.F("，{0} 个没有移动", r.Failed.Count) : ""));
-            if (r.Done > 0) stepDone[far ? "move" : "sort"] = L.F(far ? L.T("搬走 {0} 个文件") : L.T("移动 {0} 个文件"), r.Done);
+            if (r.Done > 0) StepDone(far ? "move" : "sort", r.Done);
             loose = await Task.Run(() => LooseFiles(pc));
             FolderChips();
             string note = orgNote;
@@ -962,12 +1010,14 @@ namespace GeekCleaner
             ScanChanged();
             orgNote = L.F("{0} 个重复文件（{1}）已移到恢复区。", gone.Count, OverviewView.Short(gone.Sum(k => k.Value))) + (diff > 0 ? L.F("{0} 个核对后发现内容不同，没有动。", diff) : "") + (busy > 0 ? L.F("{0} 个正在使用，没有动。", busy) : "") + (err ?? "");
             quarBytes += gone.Sum(k => k.Value);
-            if (gone.Count > 0) { stepDone["dup"] = L.F("去掉 {0} 个重复文件", gone.Count); UpdateHome(); }
+            LoadQuarSys();
+            if (gone.Count > 0) { StepDone("dup", gone.Count); UpdateHome(); }
             FillOrg();
         }
 
         void ShowUndo()
         {
+            if (orgMode == 1) { Go(PQuar); return; }
             var logs = Mover.Logs();
             if (logs.Count == 0) { Dlg.Info(this, L.T("没有可以撤销的"), L.T("整理或搬走文件之后，可以在这里放回原处。")); return; }
             var m = NewMenu();
@@ -981,15 +1031,22 @@ namespace GeekCleaner
 
         async void UndoMove(MoveLog l)
         {
-            if (!Dlg.Ask(this, L.F("把 {0} 个文件放回原处？", l.Pairs.Count), l.When.ToString(L.T("M 月 d 日 HH:mm")) + "  ·  " + l.Label, L.T("放回"), false)) return;
+            var chain = Mover.After(l);
+            string when = l.When.ToString(L.T("M 月 d 日 HH:mm")) + "  ·  " + l.Label;
+            if (!Dlg.Ask(this, L.F("把 {0} 个文件放回原处？", l.Pairs.Count), chain.Count == 0 ? when : when + "\n\n" + L.F("其中一些文件后来又整理过，会先撤销后面的 {0} 次：\n{1}", chain.Count, string.Join("\n", chain.Select(c => "· " + c.When.ToString(L.T("M 月 d 日 HH:mm")) + "  " + c.Label).ToArray())), L.T("放回"), false)) return;
+            chain.Add(l);
             Change(L.T("正在放回…"));
-            var failed = await Task.Run(() => { try { return Mover.Undo(l, Report); } catch (Exception ex) { return new List<string> { ex.Message }; } });
+            var failed = await Task.Run(() => { var bad = new List<string>(); foreach (var c in chain) try { bad.AddRange(Mover.Undo(c, Report)); } catch (Exception ex) { bad.Add(ex.Message); } return bad; });
             SetBusy(false, "");
             if (scan != null) RunScan();
-            orgNote = L.F("放回了 {0} 个文件。", l.Back);
+            orgNote = L.F("放回了 {0} 个文件。", chain.Sum(c => c.Back));
+            orgBack = true;
+            foreach (var c in chain) StepBack(c.Pairs.Any(p => !string.Equals(Path.GetPathRoot(p[0]), Path.GetPathRoot(p[1]), StringComparison.OrdinalIgnoreCase)) ? "move" : "sort", c.Back);
+            loose = await Task.Run(() => LooseFiles(pc));
+            FolderChips();
             string note = orgNote;
             SetOrgMode(orgMode);
-            if (orgNote == null && orgMode == 0) orgNote = note;
+            if (orgNote == null && orgMode == 0) { orgNote = note; orgBack = true; }
             if (failed.Count > 0) Dlg.Info(this, L.F("有 {0} 个没有放回", failed.Count), string.Join("\n", failed.Take(12)));
         }
     }

@@ -103,6 +103,12 @@ namespace GeekCleaner
             return c.IsHandleCreated && GetClientRect(c.Handle, out r) ? r.R - r.L : c.ClientSize.Width;
         }
 
+        public static int ClientHeight(Control c)
+        {
+            RECT r;
+            return c.IsHandleCreated && GetClientRect(c.Handle, out r) ? r.B - r.T : c.ClientSize.Height;
+        }
+
         [DllImport("user32.dll", CharSet = CharSet.Unicode)]
         public static extern IntPtr SendMessage(IntPtr hwnd, int msg, IntPtr wp, string lp);
 
@@ -332,7 +338,7 @@ namespace GeekCleaner
             TabStop = false;
         }
 
-        protected Color ParentBg { get { return Parent != null ? Parent.BackColor : Theme.Bg; } }
+        protected Color ParentBg { get { return Parent is GuideBar ? Theme.Mix(Theme.Bg, Theme.Accent2, 0.10f) : Parent != null ? Parent.BackColor : Theme.Bg; } }
         protected override void OnEnabledChanged(EventArgs e) { base.OnEnabledChanged(e); Invalidate(); }
 
         // ---- 键盘：Tab 可以停留，空格 / 回车等于点击 ----
@@ -515,18 +521,21 @@ namespace GeekCleaner
             var hint = new Label { Text = cue, Font = Theme.Ui, ForeColor = Theme.Sub, BackColor = Theme.Panel, AutoSize = false, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, Cursor = Cursors.IBeam, UseMnemonic = false };
             hint.Click += delegate { Box.Focus(); };
             Box.AccessibleName = cue;
-            Box.TextChanged += delegate { hint.Visible = Box.TextLength == 0; };
+            Box.TextChanged += delegate { hint.Visible = Box.TextLength == 0; Invalidate(); };
             Box.Controls.Add(hint);
             Controls.Add(Box);
             Cursor = Cursors.IBeam;
         }
 
+        /// <summary>右边的 ×：清除搜索内容。</summary>
+        protected override void OnMouseDown(MouseEventArgs e) { if (Box.TextLength > 0 && e.X > Width - Theme.S(30)) Box.Text = ""; base.OnMouseDown(e); }
+        protected override void OnMouseMove(MouseEventArgs e) { Cursor = Box.TextLength > 0 && e.X > Width - Theme.S(30) ? Cursors.Hand : Cursors.IBeam; base.OnMouseMove(e); }
         protected override void OnClick(EventArgs e) { Box.Focus(); base.OnClick(e); }
 
         protected override void OnResize(EventArgs e)
         {
             base.OnResize(e);
-            Box.SetBounds(Theme.S(36), (Height - Box.Height) / 2, Width - Theme.S(48), Box.Height);
+            Box.SetBounds(Theme.S(36), (Height - Box.Height) / 2, Width - Theme.S(68), Box.Height);
         }
 
         protected override void OnPaint(PaintEventArgs e)
@@ -539,6 +548,7 @@ namespace GeekCleaner
             Theme.DrawRound(g, Box.Focused ? Color.FromArgb(170, Theme.Accent) : Theme.Edge, r, Theme.S(8));
             TextRenderer.DrawText(g, "", Theme.Glyph, new Rectangle(Theme.S(10), 1, Theme.S(22), Height), Theme.Sub,
                 TextFormatFlags.VerticalCenter | TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPadding);
+            if (Box.TextLength > 0) TextRenderer.DrawText(g, "×", Theme.Head, new Rectangle(Width - Theme.S(30), 0, Theme.S(26), Height - 2), Theme.Sub, TextFormatFlags.VerticalCenter | TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPadding);
         }
     }
 
@@ -721,9 +731,11 @@ namespace GeekCleaner
             lastCw = w;
             for (int i = 0; i < Columns.Count; i++) if (i != FillColumn) w -= Columns[i].Width;
             Columns[FillColumn].Width = Math.Max(Theme.S(180), w);
+            if (IsHandleCreated && Height > 0 && Theme.ClientHeight(this) < Height - 4) UpdateStyles();     // 横向滚动条已经去掉，但它占的位置还空着：让系统重新计算边框
             fitting = false;
         }
 
+        bool fixedH;
         int lastCw = -1, keepTop = -1;
         protected override void OnResize(EventArgs e)
         {
@@ -960,11 +972,15 @@ namespace GeekCleaner
                 ContextMenuStrip.Show(this, new Point(Theme.S(60), Math.Max(0, Math.Min(row.Bottom, Height))));
                 return;
             }
-            if (m.Msg == 0x0083 && FillColumn >= 0) Theme.NoHScroll(m.HWnd); // WM_NCCALCSIZE
+            if ((m.Msg == 0x0083 || m.Msg == 0x0085) && FillColumn >= 0) Theme.NoHScroll(m.HWnd); // 计算边框、画边框之前都去掉横向滚动条，否则右下角会留一个灰块
             base.WndProc(ref m);
             // 滚动条在布局/绘制过程中才出现时，事后再校正一次
-            if ((m.Msg == 0x000F || m.Msg == 0x0005 || m.Msg == 0x0047) && IsHandleCreated && Theme.ClientWidth(this) != lastCw)
-                BeginInvoke((Action)Fit);
+            if ((m.Msg == 0x000F || m.Msg == 0x0005 || m.Msg == 0x0047) && IsHandleCreated)
+            {
+                bool shortH = FillColumn >= 0 && Height > 0 && Theme.ClientHeight(this) < Height - 4;     // 横向滚动条留下的空位；只补救一次，避免反复重画
+                if (Theme.ClientWidth(this) != lastCw || shortH && !fixedH) { fixedH = shortH; BeginInvoke((Action)Fit); }
+                else if (!shortH) fixedH = false;
+            }
             if (m.Msg != 0x000F) return;
             // 用背景色盖住最后一行以下的区域（系统主题会在那里画列分隔线）
             int n = Count, y = Theme.S(28);

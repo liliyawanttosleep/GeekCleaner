@@ -41,7 +41,7 @@ namespace GeekCleaner
                 L.T("全不选"), (Action)delegate { CheckLevel(-1); },
                 L.T("打开恢复区"), (Action)delegate { Go(PQuar); });
             junkNext = new Btn(L.T("回首页看下一步"), null, 1);
-            junkNext.Click += delegate { Go(PHome); };
+            junkNext.Click += delegate { if (cleaned == null && KeepKey() != null) { StepDone(KeepKey(), -1); UpdateHome(); } Go(PHome); };
             junkHead.Buttons(junkClean, junkNext, more, junkScan);
 
             var bar = new Panel { Dock = DockStyle.Top, Height = S(42), BackColor = Theme.Bg };
@@ -211,6 +211,7 @@ namespace GeekCleaner
             curCat = c;
             catHint.Text = c == null ? "" : (c.Level == 0 || c.NoQuarantine ? L.T("永久删除。") : L.F("{0} 天内可恢复。", Quarantine.RetainDays)) + c.Hint + (c.Hint.Length > 0 ? (L.En ? "." : L.T("。")) : "");
             FillJunkFiles();
+            UpdateJunkHead();
         }
 
         void FillJunkFiles()
@@ -248,7 +249,9 @@ namespace GeekCleaner
         /// <summary>从别的页面过来，直接看某一类。</summary>
         void OpenJunk(string name)
         {
+            cleaned = null;     // 从首页进来看下一档：不再显示上一步的结论
             Go(PJunk);
+            UpdateJunkHead();
             var c = junk.FirstOrDefault(x => x.Name == name);
             if (c == null && scan != null)
             {
@@ -259,12 +262,16 @@ namespace GeekCleaner
             if (c != null) { catList.SelectedItem = c; catList.Focus(); }
         }
 
+        /// <summary>正在看“先看一眼”或“由你判断”的分类时，对应首页的哪一步。</summary>
+        string KeepKey() { return curCat == null || curCat.Level == 0 ? null : curCat.Level == 1 ? "look" : "mine"; }
+
         void UpdateJunkHead()
         {
             var on = junk.SelectMany(c => c.Items).Where(i => i.Checked).ToList();
             long size = on.Sum(i => i.Size);
             junkHead.Toggle(junkClean, !scanning && on.Count > 0);
-            junkHead.Toggle(junkNext, !scanning && on.Count == 0 && cleaned != null);
+            junkNext.Say(cleaned != null ? L.T("回首页看下一步") : L.T("都留着，看下一步"));
+            junkHead.Toggle(junkNext, !scanning && scan != null && on.Count == 0 && (cleaned != null || KeepKey() != null));
             if (scanning) { junkHead.Set(L.T("正在检查磁盘"), scanPct > 0 ? scanPct + "%" : "", Checking); return; }
             if (scan == null) { junkHead.Set(L.T("还没有检查磁盘"), "", scanNote.Length > 0 ? scanNote : L.T("点「检查」找出可以清理的文件。")); return; }
             if (cleaned != null)
@@ -318,8 +325,9 @@ namespace GeekCleaner
             var on = junk.SelectMany(c => c.Items).Where(i => i.Checked).ToList();
             if (on.Count == 0) return;
             int unsure = on.Count(i => i.Level == 2);
-            bool careful = on.Any(i => i.Level > 0 && !Recoverable(i));     // 红色只用于不能恢复、又需要先看一眼的内容
-            string text = CleanText(junk, i => i.Checked) + (unsure > 0 ? L.F("\n\n其中 {0} 项无法判断是否重要，请确认你不再需要它们。", unsure) : "");
+            var vd = on.Where(i => JunkScanner.VDisk.Contains(Path.GetExtension(i.FsPath))).ToList();
+            bool careful = vd.Count > 0 || on.Any(i => i.Level > 0 && !Recoverable(i));     // 红色只用于不能恢复、又需要先看一眼的内容
+            string text = CleanText(junk, i => i.Checked) + (unsure > 0 ? L.F("\n\n其中 {0} 项无法判断是否重要，请确认你不再需要它们。", unsure) : "") + (vd.Count > 0 ? L.F("\n\n「{0}」是虚拟机磁盘，删除会丢失里面的全部内容。", NameOf(vd[0].FsPath)) : "");
             if (Dlg.Ask(this, L.F("清理 {0}？", OverviewView.Short(on.Sum(i => i.Size))), text, L.T("清理"), careful)) RunClean(junk, null);
         }
 
@@ -340,9 +348,10 @@ namespace GeekCleaner
             Forget(r.Gone.Where(size.ContainsKey).Select(p => new KeyValuePair<string, long>(p, size[p])).ToList());
             cleaned = r;
             quarBytes += r.Quarantined;
-            stepDone[restoreChecks != null ? "junk" : "look"] = L.F("已清理 {0}", OverviewView.Short(r.Freed + r.Quarantined));
-            if (SafeSize(null) < (10L << 20) && !stepDone.ContainsKey("junk")) stepDone["junk"] = L.F("已清理 {0}", OverviewView.Short(r.Freed));
+            LoadQuarSys();
+            StepDone(restoreChecks != null ? "junk" : list.Any(c => c.Level == 1) ? "look" : list.Any(c => c.Level == 2) ? "mine" : "junk", r.Freed + r.Quarantined);
             ScanChanged();
+            if (pageJunk.Visible) junkNext.Focus();
         }
 
         /// <summary>有文件被清理或移走：从扫描结果里扣掉，三页的数字立即更新，不必重新检查。</summary>

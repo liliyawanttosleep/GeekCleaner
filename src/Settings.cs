@@ -69,7 +69,7 @@ namespace GeekCleaner
             new[] { L.T("检查完分成三档"), L.T("「放心清理」已经勾好，直接点「清理」"), L.T("另外两档点开看看，再决定") },
             new[] { L.T("勾选不要的软件"), L.T("点「卸载」"), L.T("留下的残留一起清掉，恢复区里能找回") },
             new[] { L.T("选中文件夹点「打开」，一层层找到大文件"), L.T("选中文件，搬走或移到恢复区"), L.T("点左边的类型或时间可以筛选") },
-            new[] { L.T("选文件夹和分法"), L.T("看清单，不想动的取消勾选"), L.T("点「移动」，随时可以撤销") },
+            new[] { L.T("选文件夹和分法"), L.T("看清单，不想动的取消勾选"), L.T("点右上角的绿色按钮，之后还能放回") },
             new[] { L.T("取消勾选，就不再开机启动"), L.T("拿不准时看「建议」"), L.T("随时可以勾回来") },
             new[] { L.T("左边选文件格式"), L.T("右边选程序"), L.T("点「设为默认」") },
             new[] { L.T("清除的内容先放在这里"), L.T("后悔了，选中后点「恢复」"), L.T("到期自动删除，释放空间") },
@@ -224,7 +224,18 @@ namespace GeekCleaner
         void SystemThemeChanged(object o, Microsoft.Win32.UserPreferenceChangedEventArgs e)
         {
             if (e.Category != Microsoft.Win32.UserPreferenceCategory.General || Prefs.Get("theme", "auto") != "auto") return;
-            try { BeginInvoke((Action)ApplyTheme); } catch { }
+            // 有对话框开着时等它关掉再换，免得同一个窗口里新旧颜色混在一起
+            try { BeginInvoke((Action)delegate { if (Application.OpenForms.Cast<Form>().Any(f => f.Modal)) themeDue = true; else ApplyTheme(); }); } catch { }
+        }
+
+        bool themeDue;
+
+        protected override void OnActivated(EventArgs e)
+        {
+            base.OnActivated(e);
+            if (!themeDue || Application.OpenForms.Cast<Form>().Any(f => f.Modal)) return;
+            themeDue = false;
+            ApplyTheme();
         }
 
         /// <summary>语言和文字大小要重建整个界面：打开新窗口，停在同一页，再关掉自己。权限会带过去，不会再次询问。</summary>

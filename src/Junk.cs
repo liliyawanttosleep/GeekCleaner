@@ -29,7 +29,7 @@ namespace GeekCleaner
 
         public static string Ago(int d)
         {
-            return d < 60 ? L.F("{0} 天", d) : d < 365 ? (d >= 170 && d < 200 ? L.T("半年") : L.F("{0} 个月", d / 30)) : L.F("{0} 年", d / 365);
+            return d < 60 ? L.F("{0} 天", d) : d < 365 ? L.F("{0} 个月", d / 30) : L.F("{0} 年", d / 365);
         }
 
         public string IdleText { get { int d = IdleDays; return d < 0 ? "" : d == 0 ? L.T("今天用过") : L.F("{0}没用", Ago(d)); } }
@@ -161,6 +161,29 @@ namespace GeekCleaner
         }
 
         /// <summary>第一步：已知位置的缓存和临时文件。之后由 DiskScan 边遍历边调用 Classify，最后 End 收尾。</summary>
+        /// <summary>回收站里都有什么：“旧电影.mp4 1.8 GB、…”，从大到小列几个。删除的文件名记在 $I 开头的小文件里。</summary>
+        static string BinNames(string root)
+        {
+            var l = new List<KeyValuePair<string, long>>();
+            try
+            {
+                foreach (string f in new[] { root + "$Recycle.Bin" }.Concat(Directory.GetDirectories(root + "$Recycle.Bin")).SelectMany(p => { try { return Directory.GetFiles(p); } catch { return new string[0]; } }))
+                {
+                    string n = Path.GetFileName(f);
+                    if (n.StartsWith("$R") || n.Equals("desktop.ini", StringComparison.OrdinalIgnoreCase)) continue;
+                    if (!n.StartsWith("$I")) { l.Add(new KeyValuePair<string, long>(n, new FileInfo(f).Length)); continue; }
+                    byte[] b = File.ReadAllBytes(f);
+                    if (b.Length < 28) continue;
+                    int at = b[0] == 2 ? 28 : 24;
+                    string path = System.Text.Encoding.Unicode.GetString(b, at, (b.Length - at) & ~1);
+                    int z = path.IndexOf('\0');
+                    l.Add(new KeyValuePair<string, long>(Path.GetFileName(z >= 0 ? path.Substring(0, z) : path), BitConverter.ToInt64(b, 8)));
+                }
+            }
+            catch { }
+            return l.Count == 0 ? L.T("清空后不能还原") : string.Join(L.T("、"), l.OrderByDescending(x => x.Value).Take(4).Select(x => x.Key + " " + Util.FormatSize(x.Value)).ToArray()) + (l.Count > 4 ? L.T(" 等") : "");
+        }
+
         public void Begin(List<string> driveRoots, Action<string> progress, CancellationToken ct)
         {
             this.progress = progress;
@@ -315,7 +338,7 @@ namespace GeekCleaner
                     var info = new Native.SHQUERYRBINFO();
                     info.cbSize = System.Runtime.InteropServices.Marshal.SizeOf(typeof(Native.SHQUERYRBINFO));
                     if (Native.SHQueryRecycleBin(d, ref info) == 0 && info.i64NumItems > 0)
-                        rb.Items.Add(new JunkItem { FsPath = L.F("回收站 {0}（{1} 个文件）", d.TrimEnd('\\'), info.i64NumItems), Size = info.i64Size, Checked = false, Risk = 2, NoQuarantine = true, RecycleDrive = d, CatName = rb.Name, Why = L.T("清空后不能还原") });
+                        rb.Items.Add(new JunkItem { FsPath = L.F("回收站 {0}（{1} 个文件）", d.TrimEnd('\\'), info.i64NumItems), Size = info.i64Size, Checked = false, Risk = 2, NoQuarantine = true, RecycleDrive = d, CatName = rb.Name, Why = BinNames(d) });
                 }
                 catch { }
             }
@@ -347,7 +370,7 @@ namespace GeekCleaner
         public bool IsProgram(string path) { return progSet.Contains(path); }
         public bool IsGameDir(string path) { return gameSet.Contains(path); }
 
-        static readonly HashSet<string> VDisk = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
+        public static readonly HashSet<string> VDisk = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
             ".vhd", ".vhdx", ".vmdk", ".vdi", ".qcow2", ".avhdx", ".vmem", ".vmsn"
         };
 
@@ -432,7 +455,7 @@ namespace GeekCleaner
                 if (ageH < 24 * 30) return;
                 if (!ProgramData(path, ctx, true)) AddItem(cKeep, path, f.Size, f.Modified, 3, where.Length > 0 ? where : L.T("可能是你自己做的备份")); else if (ctx != 0) AddItem(cKeep, path, f.Size, f.Modified, 3, where); else AddItem(cBak, path, f.Size, f.Modified, 2, L.T("旧备份"));
             }
-            else if (ctx != 1)
+            else if (ctx != 1 && (ctx != 3 || VDisk.Contains(ext)))     // 代码项目里的大文件是项目的一部分，和空间页一样不处理
                 AddItem(cBig, path, f.Size, f.Later, 3, VDisk.Contains(ext) ? L.T("虚拟机磁盘，删除会丢失里面的全部内容") : where.Length > 0 ? where : L.T("大文件"));
         }
 
@@ -468,7 +491,7 @@ namespace GeekCleaner
                         if (it.Risk >= 2 && !it.NoQuarantine)
                         {
                             // 需要确认的项目（备份、旧安装包、大文件…）先移入隔离区，可恢复
-                            if (q == null) q = Quarantine.Begin(L.T("清理"));
+                            if (q == null) q = Quarantine.Begin(L.T("清理的垃圾"));
                             if (q.Move(it.FsPath, it.Size)) { r.Quarantined += it.Size; r.Deleted++; r.Gone.Add(it.FsPath); }
                             else { r.Failed.Add(it.FsPath); keep.Add(it); } // 移不进隔离区就不删：绝不改成永久删除
                             continue;

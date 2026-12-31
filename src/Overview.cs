@@ -264,7 +264,7 @@ namespace GeekCleaner
                     }
                 }
                 TxtR(g, r.Value, Theme.UiBold, done ? Theme.Sub : Theme.Text, right, ly, vw, S(52));
-                Txt(g, r.Title, Theme.Ui, done ? Theme.Sub : Theme.Text, tx, ly + S(7), right - vw - S(10) - tx, S(20));
+                Txt(g, r.Title, Theme.Ui, done ? Theme.Sub : Theme.Text, tx, done ? ly + S(16) : ly + S(7), right - vw - S(10) - tx, S(20));
                 Txt(g, r.Sub, Theme.Small, r.Tone, tx, ly + S(27), right - vw - S(10) - tx, S(18));
                 ly += S(52);
             }
@@ -357,7 +357,51 @@ namespace GeekCleaner
 
         bool pcLoading;
         int[] loose = { 0, 0, 0 };     // 桌面、下载、文档里散放的文件数
-        readonly Dictionary<string, string> stepDone = new Dictionary<string, string>();     // 这次打开后已经做完的步骤
+        Dictionary<string, long> steps;     // 今天做完的步骤：清理按字节、其他按个数累计；重新打开软件也保留
+
+        Dictionary<string, long> Steps()
+        {
+            if (steps != null) return steps;
+            steps = new Dictionary<string, long>();
+            string[] p = Prefs.Get("steps", "").Split('|');
+            long v;
+            if (p[0] == DateTime.Now.ToString("yyyyMMdd"))
+                foreach (string x in p.Skip(1)) { int i = x.IndexOf(':'); if (i > 0 && long.TryParse(x.Substring(i + 1), out v)) steps[x.Substring(0, i)] = v; }
+            return steps;
+        }
+
+        /// <summary>add 为负数表示“看过了，都留着”。</summary>
+        void StepDone(string key, long add)
+        {
+            long v;
+            Steps().TryGetValue(key, out v);
+            steps[key] = add < 0 ? (v > 0 ? v : -1) : Math.Max(0, v) + add;
+            Prefs.Set("steps", DateTime.Now.ToString("yyyyMMdd") + string.Concat(steps.Select(k => "|" + k.Key + ":" + k.Value)));
+        }
+
+        /// <summary>撤销之后，首页上做完的数量跟着减掉。</summary>
+        void StepBack(string key, long n)
+        {
+            long v;
+            if (!Steps().TryGetValue(key, out v) || v <= 0) return;
+            steps.Remove(key);
+            StepDone(key, Math.Max(0, v - n));
+            if (steps[key] == 0) steps.Remove(key);
+        }
+
+        static string StepText(string key, long v)
+        {
+            return v < 0 ? L.T("看过了，都留着") : key == "junk" || key == "look" || key == "mine" ? L.F("已处理 {0}", OverviewView.Short(v)) : key == "apps" ? L.F("已卸载 {0} 个软件", v) :
+                   key == "move" ? L.F("搬走 {0} 个文件", v) : key == "dup" ? L.F("去掉 {0} 个重复文件", v) : L.F("移动 {0} 个文件", v);
+        }
+
+        /// <summary>每个页面做完一步后的主按钮。</summary>
+        Btn NextStep()
+        {
+            var b = new Btn(L.T("回首页看下一步"), null, 1);
+            b.Click += delegate { if (result != null) { result = null; } Go(PHome); };
+            return b;
+        }
 
         /// <summary>三个常用文件夹。下载可能被用户移到别处，以系统登记的为准。</summary>
         static string[] CommonDirs(PcInfo info)
@@ -370,7 +414,17 @@ namespace GeekCleaner
         {
             return CommonDirs(info).Select(d => { try { return Sorter.Blocked(d) != null ? 0 : Sorter.Plan(d, 0, CancellationToken.None).Count; } catch { return 0; } }).ToArray();
         }
-        long quarBytes;
+        long quarBytes, quarSys;     // 恢复区总共、系统盘上占的
+
+        /// <summary>系统盘上的恢复区占多少，在后台算，算完刷新首页。</summary>
+        async void LoadQuarSys()
+        {
+            string sys = SysRoot();
+            long v = await Task.Run(() => QuarOn(sys));
+            if (v == quarSys) return;
+            quarSys = v;
+            UpdateHome();
+        }
 
         async void LoadPc()
         {
@@ -378,6 +432,7 @@ namespace GeekCleaner
             pcLoading = true;
             var now = apps;
             var info = await Task.Run(() => PcInfo.Read(now));
+            LoadQuarSys();
             quarBytes = await Task.Run(() => { try { return Quarantine.List().Sum(b => b.Size); } catch { return 0L; } });
             pc = info;
             UpdateHome();
@@ -421,6 +476,7 @@ namespace GeekCleaner
             scanning = false;
             if (r != null) { scan = r; cleaned = null; curCat = null; }
             ScanChanged();
+            if (pageOrg.Visible && orgMode == 2 && !isBusy && plan.All(p => p.Checked)) { orgNote = orgShown; PlanMove(); }     // 搬走或放回之后，候选文件跟着更新
         }
 
         /// <summary>扫描结果或磁盘筛选变了：清理、空间、概况三页一起更新。</summary>
@@ -442,6 +498,12 @@ namespace GeekCleaner
         }
 
         static readonly string Checking = L.T("只读取，不改动文件。可以先用其他功能。");
+
+        /// <summary>恢复区在这个磁盘上占了多少。</summary>
+        static long QuarOn(string root)
+        {
+            try { return Quarantine.List().SelectMany(b => b.Dirs).Where(d => d.StartsWith(root, StringComparison.OrdinalIgnoreCase)).Sum(d => Util.DirSize(d, CancellationToken.None)); } catch { return 0; }
+        }
 
         long SafeSize(string root)
         {
@@ -529,22 +591,23 @@ namespace GeekCleaner
                 l.Add(new OverRow { Num = "3", Title = L.T("整理散放的文件"), Sub = L.T("先看清单再移动，随时可以撤销") });
                 return l;
             }
-            string done;
+            long done;
             Action<string, OverRow> add = delegate(string key, OverRow r)
             {
                 if (r != null) r.Num = (++n).ToString();
-                else if (stepDone.TryGetValue(key, out done)) r = new OverRow { Num = "✓", Title = done };
+                else if (Steps().TryGetValue(key, out done)) r = new OverRow { Num = "✓", Title = StepText(key, done) };
                 if (r != null) l.Add(r);
             };
 
+            Func<string, bool> kept = k => { long v; return Steps().TryGetValue(k, out v) && v < 0; };     // 用户看过并决定都留着的
             long safe = SafeSize(null);
             add("junk", safe < (10L << 20) ? null : new OverRow { Title = L.T("清理垃圾文件"), Sub = L.T("缓存、临时文件和旧日志，删了不影响使用"), Value = OverviewView.Short(safe), Btn = L.T("清理"), Go = delegate { if (!isBusy) CleanSafe(); } });
 
             var look = scan.Junk.Where(c => c.Level == 1 && c.Total >= (50L << 20)).OrderByDescending(c => c.Total).ToList();
-            add("look", look.Count == 0 ? null : new OverRow { Title = L.T("看一眼，删掉不要的"), Sub = string.Join(L.Comma, look.Take(3).Select(c => c.Name + " " + OverviewView.Short(c.Total)).ToArray()), Value = OverviewView.Short(look.Sum(c => c.Total)), Btn = L.T("查看"), Go = delegate { OpenJunk(look[0].Name); } });
+            add("look", look.Count == 0 || kept("look") ? null : new OverRow { Title = L.T("看一眼，删掉不要的"), Sub = Where(r => look.SelectMany(c => c.Items).Where(i => i.OnDrive(r)).Sum(i => i.Size)) + string.Join(L.Comma, look.Take(3).Select(c => c.Name + " " + OverviewView.Short(c.Total)).ToArray()), Value = OverviewView.Short(look.Sum(c => c.Total)), Btn = L.T("查看"), Go = delegate { OpenJunk(look[0].Name); } });
 
             var un = Advisor.Unused(apps);
-            add("apps", un.Count == 0 ? null : new OverRow { Title = L.F("卸载 {0} 个长期不用的软件", un.Count), Sub = string.Join(L.Comma, un.Take(3).Select(a => a.Name).ToArray()), Value = OverviewView.Short(un.Sum(a => a.Size)), Btn = L.T("查看"), Go = ShowUnused });
+            add("apps", un.Count == 0 ? null : new OverRow { Title = L.F("卸载 {0} 个长期不用的软件", un.Count), Sub = Where(r => un.Where(a => a.InstallLocation != null && a.InstallLocation.StartsWith(r, StringComparison.OrdinalIgnoreCase)).Sum(a => a.Size)) + string.Join(L.Comma, un.Take(3).Select(a => a.Name).ToArray()), Value = OverviewView.Short(un.Sum(a => a.Size)), Btn = L.T("查看"), Go = ShowUnused });
 
             var mv = MoveCandidates();
             string to = MoveTarget();
@@ -556,17 +619,26 @@ namespace GeekCleaner
             add("sort", loose.Sum() < 10 ? null : new OverRow { Title = L.T("整理散放的文件"), Sub = string.Join(L.Comma, new[] { L.T("桌面"), L.T("下载"), L.T("文档") }.Select((x, i) => loose[i] == 0 ? null : x + " " + L.F("{0} 个", loose[i])).Where(x => x != null).ToArray()), Btn = L.T("整理"), Go = delegate { int i = Array.IndexOf(loose, loose.Max()); PickCommon(i); OpenOrganizer(0); } });
 
             var mine = scan.Junk.Where(c => c.Level == 2 && c.Total >= (200L << 20)).OrderByDescending(c => c.Total).ToList();
-            add("mine", mine.Count == 0 ? null : new OverRow { Title = L.T("大文件和备份，由你决定"), Sub = string.Join(L.Comma, mine.Take(3).Select(c => c.Name + " " + OverviewView.Short(c.Total)).ToArray()), Value = OverviewView.Short(mine.Sum(c => c.Total)), Btn = L.T("查看"), Go = delegate { OpenJunk(mine[0].Name); } });
+            add("mine", mine.Count == 0 || kept("mine") ? null : new OverRow { Title = L.T("大文件和备份，由你决定"), Sub = Where(r => mine.SelectMany(c => c.Items).Where(i => i.OnDrive(r)).Sum(i => i.Size)) + string.Join(L.Comma, mine.Take(3).Select(c => c.Name + " " + OverviewView.Short(c.Total)).ToArray()), Value = OverviewView.Short(mine.Sum(c => c.Total)), Btn = L.T("查看"), Go = delegate { OpenJunk(mine[0].Name); } });
 
             if (quarBytes >= 200L << 20)
                 l.Add(new OverRow { Num = (++n).ToString(), Title = L.T("清空恢复区"), Sub = L.T("电脑一切正常、不用找回时再做"), Value = OverviewView.Short(quarBytes), Btn = L.T("查看"), Go = delegate { Go(PQuar); } });
 
-            // 有东西可清的磁盘里最紧张的那个：做完前几步大约能剩多少
+            if (kept("look")) look.Clear();
+            // 每个有东西可清的磁盘：做完前几步大约能剩多少（恢复区到期或清空后才真正腾出）
             Func<string, long> gainOn = r => SafeSize(r) + look.SelectMany(c => c.Items).Where(i => i.OnDrive(r)).Sum(i => i.Size) +
                 un.Where(a => a.InstallLocation != null && a.InstallLocation.StartsWith(r, StringComparison.OrdinalIgnoreCase)).Sum(a => a.Size) +
                 (to != null && !string.Equals(to, r, StringComparison.OrdinalIgnoreCase) ? mv.Where(f => f.Path.StartsWith(r, StringComparison.OrdinalIgnoreCase)).Sum(f => f.Size) : 0);
-            var tight = scan.Drives.Where(d => gainOn(d.Root) >= 100L << 20).OrderBy(d => (double)d.Free / Math.Max(1, d.Total)).FirstOrDefault();
-            if (tight != null) home.PlanNote = L.F("{0}现在剩 {1}，全部做完约剩 {2}。", L.DriveCap(tight.Root), OverviewView.Short(tight.Free), OverviewView.Short(tight.Free + gainOn(tight.Root)));
+            // 系统盘始终排第一：大家最关心它；进恢复区的部分单独说，免得以为少了
+            string sys = SysRoot();
+            Func<string, long> laterOn = r => look.SelectMany(c => c.Items).Where(i => i.OnDrive(r) && Recoverable(i)).Sum(i => i.Size) + (string.Equals(r, sys, StringComparison.OrdinalIgnoreCase) ? quarSys : 0);
+            var can = scan.Drives.Where(d => gainOn(d.Root) + laterOn(d.Root) >= 512L << 20).OrderBy(d => !string.Equals(d.Root, sys, StringComparison.OrdinalIgnoreCase)).ThenBy(d => (double)d.Free / Math.Max(1, d.Total)).FirstOrDefault();
+            if (can != null)
+            {
+                long now = can.Free, later = laterOn(can.Root), then = now + gainOn(can.Root) - look.SelectMany(c => c.Items).Where(i => i.OnDrive(can.Root) && Recoverable(i)).Sum(i => i.Size);
+                try { now = new DriveInfo(can.Root).AvailableFreeSpace; then += now - can.Free; } catch { }
+                home.PlanNote = L.F("{0}现在剩 {1}，做完约 {2}{3}。", L.DriveCap(can.Root), OverviewView.Short(now), OverviewView.Short(then), later >= 512L << 20 ? L.F("，清空恢复区后约 {0}", OverviewView.Short(then + later)) : "");
+            }
             else if (n == 0) home.PlanNote = L.T("都做完了，磁盘很干净。");
             return l;
         }
@@ -593,7 +665,7 @@ namespace GeekCleaner
             if (apps.Count > 0) l.Add(new OverRow { Title = L.T("软件"), Value = L.F("{0} 个", apps.Count), Btn = L.T("管理"), Go = delegate { Go(PApps); } });
             if (pc == null) return l;
             if (pc.StartCount >= 0) l.Add(new OverRow { Title = L.T("开机启动"), Value = L.F("{0} 个程序", pc.StartCount), Btn = L.T("管理"), Go = delegate { Go(PStart); } });
-            l.Add(new OverRow { Title = L.T("浏览器"), Value = pc.Browser, Btn = L.T("更改"), Go = delegate { Go(PAssoc); } });
+            if (pc.Browser.Length > 0 && pc.Browser != L.T("未知")) l.Add(new OverRow { Title = L.T("浏览器"), Value = pc.Browser, Btn = L.T("更改"), Go = delegate { Go(PAssoc); } });
             l.Add(new OverRow { Title = L.T("网络代理"), Value = pc.Proxy, Tone = pc.ProxyDead ? Theme.Warn : Theme.Sub, Btn = L.T("更改"), Go = delegate { Open("ms-settings:network-proxy"); } });
             l.Add(new OverRow { Title = L.T("下载位置"), Value = pc.Downloads, Btn = L.T("更改"), Go = delegate { Open("ms-settings:savelocations"); } });
             l.Add(new OverRow { Title = L.T("自动清理"), Value = pc.Sense, Btn = L.T("更改"), Go = delegate { Open("ms-settings:storagesense"); } });

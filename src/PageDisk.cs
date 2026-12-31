@@ -25,6 +25,8 @@ namespace GeekCleaner
         FNode node;                                     // 正在看的文件夹；null 表示几个磁盘的根
         List<FNode> diskFolders = new List<FNode>();
         List<FileStat> diskFiles = new List<FileStat>();
+        List<object> diskRows = new List<object>();     // 列表里的 FNode 和 FileStat，从大到小
+        object DiskAt(int i) { return i >= 0 && i < diskRows.Count ? diskRows[i] : null; }
         List<Suggestion> suggestions = new List<Suggestion>();
 
         void BuildDisk()
@@ -91,6 +93,7 @@ namespace GeekCleaner
                 L.T("打开所在位置"), (Action)delegate { string p = DiskSelPaths().FirstOrDefault(); if (p != null) Reveal(p); },
                 L.T("搬到其他磁盘…"), (Action)delegate { MoveFiles(DiskSelFiles()); },
                 L.T("移到恢复区"), (Action)QuarantineDiskFiles);
+            diskList.ContextMenuStrip.Opening += delegate { bool file = DiskSelFiles().Count > 0; for (int k = 1; k < 3; k++) diskList.ContextMenuStrip.Items[k].Visible = file; };
 
             var top = new Panel { Dock = DockStyle.Top, Height = S(36), BackColor = Theme.Bg, Width = S(500) };
             diskUp = new Btn(L.T("上一级"), null, 0) { Small = true, Height = S(28) };
@@ -121,7 +124,7 @@ namespace GeekCleaner
         {
             bool any = diskList.SelectedIndices.Count > 0;
             int at = any ? diskList.SelectedIndices[0] : -1;
-            var dir = diskMode == 0 && at >= 0 && at < diskFolders.Count ? diskFolders[at] : null;
+            var dir = diskMode == 0 ? DiskAt(at) as FNode : null;
             bool go = any && diskMode == 2 || dir != null;
             if (go) diskGo.Say(dir != null ? L.T("打开") : L.T("去处理"));
             if (diskGo.Visible != go) diskHead.Toggle(diskGo, go);
@@ -177,7 +180,7 @@ namespace GeekCleaner
         {
             diskMode = m;
             foreach (Chip c in diskModes) c.Checked = (int)c.Tag == m;
-            if (m != 1) { diskView.Current = -1; if (diskSearch.Box.Text.Length > 0) diskSearch.Box.Text = ""; }
+            if (m != 1) { diskView.Clear(); if (diskSearch.Box.Text.Length > 0) diskSearch.Box.Text = ""; }
             diskList.SetCount(0);
             diskList.FillColumn = -1;
             diskList.Columns.Clear();
@@ -202,6 +205,7 @@ namespace GeekCleaner
                 string here = node == null ? null : node.Path.TrimEnd('\\');
                 diskFiles = here == null ? new List<FileStat>() : disk.Files.Where(f => f.Path.Length > here.Length && f.Path[here.Length] == '\\' && f.Path.LastIndexOf('\\') == here.Length && f.Path.StartsWith(here, StringComparison.OrdinalIgnoreCase)).OrderByDescending(f => f.Size).ToList();
                 n = diskFolders.Count + diskFiles.Count;
+                diskRows = diskFolders.Cast<object>().Concat(diskFiles.Cast<object>()).OrderByDescending(x => x is FNode ? ((FNode)x).Size : ((FileStat)x).Size).ToList();
                 if (node == null) path = L.T("双击，或选中后点「打开」，看里面有什么");
                 else
                 {
@@ -216,11 +220,13 @@ namespace GeekCleaner
                 int z = diskView.Current;
                 string q = diskSearch.Box.Text.Trim();
                 IEnumerable<FileStat> v = disk.Files;
-                if (z >= 100) v = v.Where(f => f.Age == z - 100); else if (z >= 0) v = v.Where(f => f.Cat == z);
+                if (z >= 0) v = v.Where(f => f.Cat == z);
+                if (diskView.Age >= 0) v = v.Where(f => AnalysisView.InAge(f, diskView.Age));
                 if (q.Length > 0) v = v.Where(f => f.Path.IndexOf(q, StringComparison.CurrentCultureIgnoreCase) >= 0);
                 diskFiles = v.ToList();
                 n = diskFiles.Count;
-                path = (z < 0 ? L.T("全部类型") : AnalysisView.NameOf(z)) + "  ·  " + L.F("{0} 个，{1}", n.ToString("N0"), OverviewView.Short(diskFiles.Sum(f => f.Size)));
+                diskRows = diskFiles.Cast<object>().ToList();
+                path = (z < 0 ? L.T("全部类型") : AnalysisView.NameOf(z)) + (diskView.Age >= 0 ? "  ·  " + AnalysisView.NameOf(100 + diskView.Age) : "") + "  ·  " + L.F("{0} 个，{1}", n.ToString("N0"), OverviewView.Short(diskFiles.Sum(f => f.Size)));
             }
             else if (disk != null)
             {
@@ -271,22 +277,16 @@ namespace GeekCleaner
             int i = e.ItemIndex;
             string[] c = { "", "", "" };
             object tag = null;
-            if (disk != null && diskMode == 0 && i < diskFolders.Count)
+            var n = disk != null && diskMode != 2 ? DiskAt(i) as FNode : null;
+            var f = disk != null && diskMode != 2 ? DiskAt(i) as FileStat : null;
+            if (n != null)
             {
-                var n = diskFolders[i];
                 c = new[] { n.Parent == null ? L.DriveCap(n.Name) : n.Name, Pct(Share(n)), Util.FormatSize(n.Size) };
                 tag = n;
             }
-            else if (disk != null && diskMode == 0 && i - diskFolders.Count < diskFiles.Count)
+            else if (f != null)
             {
-                var f = diskFiles[i - diskFolders.Count];
-                c = new[] { NameOf(f.Path), Pct(Share(f)), Util.FormatSize(f.Size) };
-                tag = f;
-            }
-            else if (disk != null && diskMode == 1 && i < diskFiles.Count)
-            {
-                var f = diskFiles[i];
-                c = new[] { NameOf(f.Path), FileCats.Names[f.Cat], Util.FormatSize(f.Size) };
+                c = new[] { NameOf(f.Path), diskMode == 0 ? Pct(Share(f)) : FileCats.Names[f.Cat], Util.FormatSize(f.Size) };
                 tag = f;
             }
             else if (disk != null && diskMode == 2 && i < suggestions.Count)
@@ -304,7 +304,8 @@ namespace GeekCleaner
         {
             if (disk == null || diskList.SelectedIndices.Count == 0) return;
             int i = diskList.SelectedIndices[0];
-            if (diskMode == 1 && i < diskFiles.Count) Reveal(diskFiles[i].Path);
+            var file = DiskAt(i) as FileStat;
+            if (diskMode != 2 && file != null) Reveal(file.Path);
             else if (diskMode == 2 && i < suggestions.Count)
             {
                 var s = suggestions[i];
@@ -313,10 +314,9 @@ namespace GeekCleaner
                 else if (s.Kind == 2) Reveal((string)s.Ref);
                 else Dlg.Info(this, s.Title, s.Detail);
             }
-            else if (diskMode == 0 && i >= diskFolders.Count) { if (i - diskFolders.Count < diskFiles.Count) Reveal(diskFiles[i - diskFolders.Count].Path); }
-            else if (diskMode == 0 && i < diskFolders.Count)
+            else if (diskMode == 0 && DiskAt(i) is FNode)
             {
-                var n = diskFolders[i];
+                var n = (FNode)DiskAt(i);
                 if (n.Kids == null && n.Depth >= DiskScan.TreeDepth)
                 {
                     diskPath.Set(new[] { L.T("正在计算…") }, null);
@@ -336,24 +336,21 @@ namespace GeekCleaner
             node = node.Parent;
             if (node == null && disk.Parts.Count == 1) node = disk.Parts[0].Tree;
             FillDisk();
-            int i = diskFolders.IndexOf(from);
+            int i = diskRows.IndexOf(from);
             if (i >= 0) { diskList.SelectedIndices.Add(i); diskList.EnsureVisible(i); }
         }
 
         List<FileStat> DiskSelFiles()
         {
             var l = new List<FileStat>();
-            int skip = diskMode == 0 ? diskFolders.Count : 0;
-            if (diskMode != 2) foreach (int i in diskList.SelectedIndices) if (i >= skip && i - skip < diskFiles.Count) l.Add(diskFiles[i - skip]);
+            if (diskMode != 2) foreach (int i in diskList.SelectedIndices) { var f = DiskAt(i) as FileStat; if (f != null) l.Add(f); }
             return l;
         }
 
         IEnumerable<string> DiskSelPaths()
         {
             foreach (int i in diskList.SelectedIndices)
-                if (diskMode == 0 && i < diskFolders.Count) yield return diskFolders[i].Path;
-                else if (diskMode == 0 && i - diskFolders.Count < diskFiles.Count) yield return diskFiles[i - diskFolders.Count].Path;
-                else if (diskMode == 1 && i < diskFiles.Count) yield return diskFiles[i].Path;
+                if (diskMode != 2 && DiskAt(i) != null) yield return DiskAt(i) is FNode ? ((FNode)DiskAt(i)).Path : ((FileStat)DiskAt(i)).Path;
                 else if (diskMode == 2 && i < suggestions.Count && suggestions[i].Kind == 2) yield return (string)suggestions[i].Ref;
         }
 

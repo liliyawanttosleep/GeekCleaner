@@ -98,14 +98,16 @@ namespace GeekCleaner
             return En && zh != null && map.TryGetValue(zh, out v) ? v : zh;
         }
 
-        static readonly Regex One = new Regex(@"(?<![\d.,])1 ((?:\w+ )?)(items|files|apps|games|drives|folders|copies|sets|programs|days|months|years|steps|entries|parts|formats|services)\b", RegexOptions.Compiled);
+        static readonly Regex One = new Regex(@"(?<![\d.,])1 ((?:\w+ ){0,2})(duplicates|batches|moves|groups|items|files|apps|games|drives|folders|copies|sets|programs|days|months|years|steps|entries|parts|formats|services)\b( are\b| were\b| have\b| need\b)?", RegexOptions.Compiled);
 
         /// <summary>英文的单数形式：“1 files” → “1 file”。</summary>
         public static string Fix(string s)
         {
             if (!En || string.IsNullOrEmpty(s) || s.IndexOf('1') < 0) return s;
-            return One.Replace(s, delegate(Match m) { string w = m.Groups[2].Value; return "1 " + m.Groups[1].Value + (w == "copies" ? "copy" : w == "entries" ? "entry" : w.Substring(0, w.Length - 1)); });
+            return One.Replace(s, delegate(Match m) { string w = m.Groups[2].Value; return "1 " + m.Groups[1].Value + (w == "copies" ? "copy" : w == "entries" ? "entry" : w == "batches" ? "batch" : w.Substring(0, w.Length - 1)) + Verb(m.Groups[3].Value); });
         }
+
+        static string Verb(string v) { return v == " are" ? " is" : v == " were" ? " was" : v == " have" ? " has" : v == " need" ? " needs" : v; }
 
         /// <summary>带编号占位符的句子，两种语言的词序可以不同。</summary>
         public static string F(string zh, params object[] a) { return Fix(string.Format(T(zh), a)); }

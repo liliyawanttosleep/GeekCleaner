@@ -161,6 +161,23 @@ namespace GeekCleaner
             using (var d = new Dlg(title, text, buttons, danger ? 2 : 1, danger ? 0 : buttons.Length - 1)) { d.ShowDialog(owner); return d.result; }
         }
 
+        /// <summary>让用户输入一个文件夹名；取消或名字不合法时返回 null。</summary>
+        public static string Input(IWin32Window owner, string title, string text, string ok)
+        {
+            using (var d = new Dlg(title, text + "\n\n", new[] { L.T("取消"), ok }, 1, 1))
+            {
+                var box = new TextBox { BorderStyle = BorderStyle.FixedSingle, BackColor = Theme.Panel, ForeColor = Theme.Text, MaxLength = 60, Font = Theme.Ui };
+                box.SetBounds(Theme.S(26), d.ClientSize.Height - Theme.S(54) - Theme.S(44), d.ClientSize.Width - Theme.S(52), Theme.S(26));
+                d.Controls.Add(box);
+                box.BringToFront();
+                box.KeyDown += delegate(object o, KeyEventArgs e) { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; d.result = 1; d.DialogResult = DialogResult.OK; } };
+                d.Shown += delegate { box.Focus(); };
+                d.ShowDialog(owner);
+                string s = box.Text.Trim().TrimEnd('.');
+                return d.result != 1 || s.Length == 0 || s.IndexOfAny(System.IO.Path.GetInvalidFileNameChars()) >= 0 ? null : s;
+            }
+        }
+
         public static bool Ask(IWin32Window owner, string title, string text, string ok, bool danger) { return Choose(owner, title, text, danger, L.T("取消"), ok) == 1; }
         public static void Info(IWin32Window owner, string title, string text) { Choose(owner, title, text, false, L.T("知道了")); }
     }

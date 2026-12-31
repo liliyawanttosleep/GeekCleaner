@@ -29,8 +29,10 @@ namespace GeekCleaner
             }
         }
 
-        public LeftoverForm(string appName, List<LeftoverItem> found, List<string> blocked)
+        public LeftoverForm(string appName, List<LeftoverItem> found, List<string> blocked, string core, bool still, bool many)
         {
+            // core：不建议删的程序。一项都不预先勾选，警告留在清单上，不会一路点确定就删掉
+            if (core != null) foreach (var i in found) i.Checked = false;
             items = found.OrderBy(i => i.Warn.Length > 0 ? 0 : 1).ThenBy(i => i.Group).ThenBy(i => Order(i.Kind)).ToList();
             Text = L.T("清除残留");
             Font = Theme.Ui;
@@ -46,12 +48,12 @@ namespace GeekCleaner
 
             var head = new Panel { Dock = DockStyle.Top, Height = Theme.S(92), BackColor = Theme.Bg };
             int warnCount = items.Count(i => i.Warn.Length > 0);
-            head.Controls.Add(new Label { Text = L.F("「{0}」留下了 {1} 项", appName, items.Count), Font = Theme.Title, AutoSize = false, AutoEllipsis = true, UseMnemonic = false,
+            head.Controls.Add(new Label { Text = L.F(still ? L.T("「{0}」：找到 {1} 项") : L.T("「{0}」留下了 {1} 项"), appName, items.Count), Font = Theme.Title, AutoSize = false, AutoEllipsis = true, UseMnemonic = false,
                 Bounds = new Rectangle(Theme.S(24), Theme.S(16), Theme.S(980), Theme.S(36)), Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right });
             var sub = new Label
             {
-                Text = L.F("已勾选的都属于它，可以放心清除，{0} 天内能恢复。{1}{2}", Quarantine.RetainDays, (warnCount > 0 ? L.F("有 {0} 项拿不准，没有勾选，请看说明。", warnCount) : ""), (blocked != null && blocked.Count > 0 ? L.F("已避开 {0} 个受保护的位置。", blocked.Count) : "")),
-                ForeColor = Theme.Sub, AutoSize = true, Location = new Point(Theme.S(26), Theme.S(56))
+                Text = core != null ? L.F("不建议删「{0}」：{1}。没有替你勾选。", core.Split('\n')[0], core.Split('\n')[1]) : L.F("已勾选的都属于它，可以放心清除，{0} 天内能恢复。{1}{2}", Quarantine.RetainDays, (warnCount > 0 ? L.F("有 {0} 项拿不准，没有勾选，请看说明。", warnCount) : ""), (blocked != null && blocked.Count > 0 ? L.F("已避开 {0} 个受保护的位置。", blocked.Count) : "")),
+                ForeColor = core != null ? Theme.Danger : Theme.Sub, AutoSize = true, Location = new Point(Theme.S(26), Theme.S(56))
             };
             head.Controls.Add(sub);
             if (blocked != null && blocked.Count > 0) new ToolTip().SetToolTip(sub, string.Join("\r\n", blocked));
@@ -65,7 +67,7 @@ namespace GeekCleaner
             lv.HeaderGetter = li => li.Tag as string;
             lv.CheckGetter = li => { var it = li.Tag as LeftoverItem; return it != null && it.Checked; };
             lv.CheckToggle = li => { var it = li.Tag as LeftoverItem; if (it != null) { it.Checked = !it.Checked; UpdateSum(); } };
-            lv.SubGetter = li => { var it = li.Tag as LeftoverItem; return it == null ? null : it.Warn.Length > 0 ? it.Warn : it.Detail; };
+            lv.SubGetter = li => { var it = li.Tag as LeftoverItem; return it == null ? null : (many && it.Owner != null ? it.Owner + "  ·  " : "") + (it.Warn.Length > 0 ? it.Warn : it.Detail); };
             lv.SubColor = li => { var it = li.Tag as LeftoverItem; return it != null && it.Warn.Length > 0 ? Theme.Warn : Theme.Sub; };
             lv.BeginUpdate();
             int last = -2;
@@ -82,7 +84,7 @@ namespace GeekCleaner
             var foot = new Panel { Dock = DockStyle.Bottom, Height = Theme.S(64), BackColor = Theme.Bg };
             var bAll = new Btn(L.T("选中推荐项"), null, 0);
             var bNone = new Btn(L.T("全不选"), null, 0);
-            var bDel = new Btn(L.T("清除"), null, 1);
+            var bDel = new Btn(L.T("清除"), null, core != null ? 2 : 1);
             var bCancel = new Btn(L.T("取消"), null, 0);
             int y = Theme.S(15);
             bAll.Location = new Point(Theme.S(24), y);
@@ -129,8 +131,9 @@ namespace GeekCleaner
 
         void UpdateSum()
         {
-            long b = items.Where(i => i.Checked && (i.Kind == LeftKind.Dir || i.Kind == LeftKind.File)).Sum(i => Math.Max(0, i.Size));
-int n = items.Count(i => i.Checked);
+            var fs = items.Where(i => i.Checked && (i.Kind == LeftKind.Dir || i.Kind == LeftKind.File) && i.FsPath != null).ToList();
+            long b = fs.Where(i => !fs.Any(p => p != i && Util.IsUnder(i.FsPath, p.FsPath) && p.FsPath.Length < i.FsPath.Length)).Sum(i => Math.Max(0, i.Size));     // 父子文件夹都在清单里时只算一次
+            int n = items.Count(i => i.Checked);
             sum.Text = L.F("已选 {0} / {1}{2}", n, items.Count, (b > 0 ? L.F("，文件 {0}", Util.FormatSize(b)) : ""));
             if (del != null) del.Enabled = n > 0;
         }
@@ -140,8 +143,8 @@ int n = items.Count(i => i.Checked);
     class ClearResult
     {
         public string Name = "";
-        public int DoneCount, Kept;
-        public bool Canceled, Unchecked, Erased, RanOwn;     // RanOwn：运行过程序自带的卸载
+        public int DoneCount, Kept, Apps;
+        public bool Canceled, Unchecked, Erased, RanOwn, Counted;     // RanOwn：运行过程序自带的卸载
         public List<string> KeptNames = new List<string>();
         public List<LeftoverItem> Done = new List<LeftoverItem>(), Ask = new List<LeftoverItem>();     // Ask：需要用户决定的
         public List<string[]> Left = new List<string[]>();          // { 没清掉的, 原因 }
@@ -226,7 +229,7 @@ int n = items.Count(i => i.Checked);
                 Line(g, x, y, w);
                 y += S(8);
                 int bw = Data.Erased ? 0 : Button(g, L.T("现在永久抹除"), 0, x + w, y + S(18), Erase);
-                Txt(g, Data.Erased ? L.T("已永久抹除，没有留下备份。") : L.F("备份{0}{1} 天后自动删除。在此之前可以全部恢复。", (Data.Done.Sum(d => Math.Max(0, d.Size)) >= 1 << 20 ? L.F("占用 {0}，", Util.FormatSize(Data.Done.Sum(d => Math.Max(0, d.Size)))) : " "), Quarantine.RetainDays), Theme.Ui, Theme.Sub, x, y, w - bw - S(12), S(36));
+                Txt(g, Data.Erased ? L.T("已永久抹除，没有留下备份。") : L.F("备份{0}{1} 天后自动删除。在此之前可以全部恢复{2}。", (Data.Done.Sum(d => Math.Max(0, d.Size)) >= 1 << 20 ? L.F("占用 {0}，", Util.FormatSize(Data.Done.Sum(d => Math.Max(0, d.Size)))) : " "), Quarantine.RetainDays, Data.RanOwn ? L.T("（自带卸载程序删掉的除外）") : ""), Theme.Ui, Theme.Sub, x, y, w - bw - S(12), S(36));
                 y += S(44);
             }
             return y + S(12);
