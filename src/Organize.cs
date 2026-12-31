@@ -210,7 +210,7 @@ namespace GeekCleaner
             T(L.T("论文和文献"), @"论文|文献|摘要|参考文献|thesis|dissertation|arxiv|(?<![a-z])(paper|abstract|references)(?![a-z])"),
             T(L.T("说明和教程"), @"说明书|使用说明|说明文档|教程|手册|指南|manual|(?<![a-z])guide|readme|tutorial"),
             T(L.T("旅行和生活"), @"旅行|旅游|行程|攻略|购物|菜谱|食谱|机票|酒店|装修|体检|病历|itinerary|(?<![a-z])(trip|travel|recipe|shopping)(?![a-z])"),
-            T(L.T("账号和密码"), @"账号|密码|口令|password|(?<![a-z])(account|login)s?(?![a-z])"),
+            T(L.T("账号资料"), @"账号|密码|口令|password|(?<![a-z])(account|login)s?(?![a-z])"),
             T(L.T("工作文档"), @"会议|纪要|[日周月]报|方案|计划|报告|总结|策划|预算|meeting|report|proposal|(?<![a-z])plan(?![a-z])|budget"),
             T(L.T("笔记"), @"笔记|日记|备忘|待办|清单|摘抄|书单|灵感|代码片段|snippet|(?<![a-z])notes?(?![a-z])|todo|memo")
         };
@@ -843,6 +843,8 @@ namespace GeekCleaner
         {
             var ok = sel.Where(Personal).ToList();
             if (ok.Count == 0) { Dlg.Info(this, L.T("不能搬这些"), sel.Count == 0 ? L.T("请在「文件」里选择具体的文件。") : L.T("它们属于系统、程序、游戏或代码项目，搬走后会打不开。")); return; }
+            string to = MoveTarget();
+            if (to != null && ok.All(f => f.Path.StartsWith(to, StringComparison.OrdinalIgnoreCase))) { Dlg.Info(this, L.F("已经在{0}了", L.Drive(to)), L.T("这里用来给系统盘腾空间，选中的文件不用再搬。")); return; }
             orgMode = 2;
             moveCustom = ok;
             Go(POrg);
@@ -880,7 +882,7 @@ namespace GeekCleaner
                     orgRows.Add(new OrgGroup { Text = (orgWay == 3 ? g.Key : L.F("文件夹「{0}」", g.Key)) + "  ·  " + L.F("{0} 个", g.Count()), Items = g.ToList() });
                     orgRows.AddRange(g);
                 }
-            orgList.EmptyText = orgBusy ? L.T("正在读取…") : orgMode == 0 ? (orgBlocked != null ? "" : L.T("这里没有散放的文件")) : orgMode == 1 ? (dups == null ? "" : L.T("没有找到重复文件")) : scan == null ? "" : L.T("没有合适的文件");
+            orgList.EmptyText = orgBusy ? L.T("正在读取…") : orgMode == 0 ? (orgBlocked != null ? "" : orgWay == 3 && loose.Sum() > 0 ? L.T("这里的文件已经在合适的系统文件夹里，或者没有对应的系统文件夹") : L.T("这里没有散放的文件")) : orgMode == 1 ? (dups == null ? "" : L.T("没有找到重复文件")) : scan == null ? "" : L.T("没有合适的文件");
             orgList.SetCount(orgRows.Count);
             orgList.Fit();
             UpdateOrgHead();
@@ -1017,7 +1019,7 @@ namespace GeekCleaner
 
         void ShowUndo()
         {
-            if (orgMode == 1) { Go(PQuar); return; }
+            if (orgMode == 1) { quarNewest = true; Go(PQuar); return; }
             var logs = Mover.Logs();
             if (logs.Count == 0) { Dlg.Info(this, L.T("没有可以撤销的"), L.T("整理或搬走文件之后，可以在这里放回原处。")); return; }
             var m = NewMenu();

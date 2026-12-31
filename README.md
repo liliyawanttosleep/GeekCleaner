@@ -6,17 +6,18 @@
 
 A Windows uninstaller and disk cleaner in the spirit of Geek Uninstaller: see what fills your drives, remove programs completely, clean junk and tidy up files.
 
-Single `.exe`, no installer, no dependencies beyond the .NET Framework 4.x that ships with Windows 10/11. The interface is in Simplified Chinese.
+Single `.exe`, no installer, no dependencies beyond the .NET Framework 4.x that ships with Windows 10/11. The interface is in English or Simplified Chinese, with dark, light and follow-system themes.
 
 ## Features
 
-- **Overview** — what your PC is, what fills each drive, how much can safely be freed, and which settings matter, on one page. Drives are checked in the background at start.
+- **Guided home page** — what fills each drive, how much you can free, and what to do first, step by step, with a forecast per drive. Also shows what your PC is and which settings matter. Drives are checked in the background at start.
 - **Thorough uninstall** — runs the program's own uninstaller, then traces hidden components, services, tasks, browser policies, proxy, hosts and registry entries, shows each with a reason, removes what you confirm, and scans again to prove it is gone.
 - **Cleaning** — three tiers: safe, take a look, your call. Only safe items are ticked by default.
-- **Space** — by type, by age, by folder; click through to the actual files.
+- **Disk space** — by type, by age, by folder; click through to the actual files.
 - **Organize files** — sort loose files by type, content or year; find duplicates; move old large files to another drive. You see the plan first, nothing is overwritten, everything can be undone.
 - **Startup and default apps** — reversible switches, a view-only list of third-party background services, and one place to choose which program opens which file.
-- **Quarantine** — removed files stay restorable for 7 days, as a batch or one by one.
+- **Recovery** — removed files stay restorable for 7 days (adjustable), as a batch or one by one.
+- **Settings** — theme, language, text size, checking at start, how long removed files are kept.
 - **No collateral damage** — game libraries, system folders and other programs' folders are protected; an item that cannot be backed up is not deleted.
 
 ## Download

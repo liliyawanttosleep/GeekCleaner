@@ -479,7 +479,7 @@ namespace GeekCleaner
             if (ticked.Count > 0 && sel.Count == 0) sel = ticked.ToList();
             if (sel.Count == 1) detail.Show(sel[0]); else if (sel.Count > 1) detail.ShowMany(sel); else detail.Show(null);
             bool was = detail.Visible;
-            detail.Visible = sel.Count > 0;
+            detail.Visible = apps.Count > 0;     // 一直占着位置：点选时列表不会跳动
             unBtn.Enabled = !isBusy && unBtn.Can();
             if (!was && lv.SelectedItems.Count == 1) lv.SelectedItems[0].EnsureVisible();
         }
@@ -499,14 +499,19 @@ namespace GeekCleaner
         {
             CloseResult();
             Go(PApps);
-            search.Box.Text = "";
-            purpose = null;
-            purposeBtn.Say(L.T("全部用途  ▾"));
+            ClearFilter();
             SetKind(0);
             ListViewItem li;
             if (!itemMap.TryGetValue(a, out li)) return;
             lv.Pick(li.Index);
             lv.Focus();
+        }
+
+        void ClearFilter()
+        {
+            search.Box.Text = "";
+            purpose = null;
+            purposeBtn.Say(L.T("全部用途  ▾"));
         }
 
         void ShowUnused()
@@ -516,6 +521,7 @@ namespace GeekCleaner
             sortCol = 2;
             sortAsc = false;
             SortApps();
+            ClearFilter();
             SetKind(1);
         }
 
@@ -814,9 +820,11 @@ namespace GeekCleaner
             else if (force) msg += L.T("不运行自带的卸载程序，直接找出它的文件、注册信息、服务和系统改动。\n清除前会列出来给你确认。");
             else if (normal.All(a => string.IsNullOrWhiteSpace(a.UninstallString))) msg += L.T("没有自带的卸载程序，直接找出它的文件、注册信息、服务和系统改动。\n清除前会列出来给你确认。");
             else msg += L.T("先运行自带的卸载程序，再找出残留。\n清除残留前会列出来给你确认。");
+            var fresh = all.Where(a => a.IdleDays >= 0 && a.IdleDays <= 7 && a.Importance != 0).ToList();
+            if (fresh.Count > 0) msg += L.F("\n\n最近一周还用过：{0}。", string.Join(L.T("、"), fresh.Take(5).Select(a => a.Name).ToArray()));
             if (store.Count > 0 && normal.Count > 0) msg += L.F("\n\n商店应用会直接移除，不能恢复：\n{0}", NameList(store));
             if (normal.Any(a => a.Launcher == "Steam")) msg += force ? L.T("\n\n不会动 Steam 和其他游戏。") : L.T("\n\nSteam 游戏由 Steam 卸载，不会动 Steam 和其他游戏。");
-            if (core.Count > 0) msg += L.F("\n\n注意，这些不建议删：\n{0}\n{1}。", NameList(core), core[0].ImportanceWhy);
+            if (core.Count > 0) msg += L.F("\n\n注意，这些不建议删：\n{0}", string.Join("\n", core.Take(8).Select(a => L.F("· {0}（{1}）", a.Name, a.ImportanceWhy)).ToArray()));
             string title = (force ? L.T("强制删除") : L.T("卸载")) + (all.Count > 1 ? L.F(" {0} 个程序？", all.Count) : L.F("「{0}」？", all[0].Name));
             if (!Dlg.Ask(this, title, msg, force ? L.T("查找并列出") : normal.Count == 0 ? L.T("永久移除") : L.T("卸载"), core.Count > 0 || store.Count > 0)) return;
             if (!ConfirmPlatforms(normal)) return;
@@ -854,6 +862,7 @@ namespace GeekCleaner
 
             if (!force)
             {
+                var had = new HashSet<AppEntry>(normal.Where(KeyExists));
                 var withUn = normal.Where(a => !string.IsNullOrWhiteSpace(a.UninstallString)).ToList();
                 for (int i = 0; i < withUn.Count; i++)
                 {
@@ -862,13 +871,22 @@ namespace GeekCleaner
                     waitUn = true;
                     try { await Task.Run(() => RunUninstaller(a)); }
                     catch (Exception) { problems.Add(new KeyValuePair<AppEntry, string>(a, L.T("它自带的卸载程序打不开"))); }
+                    if (KeyExists(a)) status.Text = L.F("正在确认 {0} 有没有卸载完…", a.Name);
                     // 很多卸载程序会把自己复制到临时目录再运行，原进程立刻退出：等登记信息消失
                     for (int t = 0; t < 20 && !cts.IsCancellationRequested && KeyExists(a) && !problems.Any(p => p.Key == a); t++) await Task.Delay(500);
                     if (cts.IsCancellationRequested) break;
                 }
                 bool stop = cts.IsCancellationRequested;
                 SetBusy(false, "");
-                if (stop) { LoadApps(); return; }
+                if (stop)
+                {
+                    // 中途取消：已经卸载掉的照样要把残留列出来，不能就此丢下
+                    jobs = jobs.Where(j => had.Contains(j.Item1) && Gone(j.Item1)).ToList();
+                    problems.RemoveAll(p => p.Key.Kind != AppKind.Store && !Gone(p.Key));
+                    if (jobs.Count == 0) { LoadApps(); status.Text = L.T("已取消"); return; }
+                    Dlg.Info(this, L.T("已停止"), L.F("已经卸载：\n{0}\n\n其余的没有动。接下来检查它留下的内容。", NameList(jobs.Select(j => j.Item1))));
+                }
+                else
                 for (int tries = 0; ; tries++)
                 {
                     var still = normal.Where(KeyExists).ToList();
@@ -880,8 +898,8 @@ namespace GeekCleaner
                         : (tries > 0 ? L.T("\n\n再次检查，仍然没有卸载。") : "") + L.T("\n\n卸载窗口还开着：先在那里完成，再点「我已完成」。\n窗口已经关了或不起作用：点「强制清除」。");
                     int k = dead ? Dlg.Choose(this, L.T("还没有卸载完"), NameList(still) + tell, false, multi ? L.T("跳过它们") : L.T("停止"), L.T("强制清除"))
                         : Dlg.Choose(this, L.T("还没有卸载完"), NameList(still) + tell, false, multi ? L.T("跳过它们") : L.T("停止"), L.T("强制清除"), L.T("我已完成"));
-                    if (k < 0 || k == 0 && !multi) { LoadApps(); return; }
-                    if (k == 0) { jobs = jobs.Where(j => !still.Contains(j.Item1)).ToList(); problems.RemoveAll(p => still.Contains(p.Key)); break; }
+                    if (k <= 0 && !multi) { LoadApps(); return; }
+                    if (k <= 0) { jobs = jobs.Where(j => !still.Contains(j.Item1)).ToList(); problems.RemoveAll(p => still.Contains(p.Key)); break; }
                     if (k == 1) break;
                 }
             }
@@ -890,6 +908,17 @@ namespace GeekCleaner
         }
 
         List<Tuple<AppEntry, LeftoverScanner>> keptJobs;     // 卸载后没有清除残留的程序
+
+        /// <summary>登记信息已经没有了，也就是确实卸载掉了。</summary>
+        static bool Gone(AppEntry a) { return a.RegHive != null && a.RegPath != null && !KeyExists(a); }
+
+        /// <summary>没有清完就离开时记下来；和更早留下的合在一起，直到清除为止。</summary>
+        void KeepJobs(List<Tuple<AppEntry, LeftoverScanner>> jobs)
+        {
+            var l = (keptJobs ?? new List<Tuple<AppEntry, LeftoverScanner>>()).Where(k => !jobs.Any(j => j.Item1 == k.Item1)).ToList();
+            l.AddRange(jobs.Where(j => Gone(j.Item1)));
+            keptJobs = l.Count == 0 ? null : l;
+        }
 
         /// <summary>接着清除上次留下的残留（关闭软件前有效）。</summary>
         void ResumeClear()
@@ -923,15 +952,15 @@ namespace GeekCleaner
                     }
                 }
             }
-            catch (OperationCanceledException) { SetBusy(false, ""); LoadApps(); status.Text = L.T("已取消"); return; }
-            catch (Exception ex) { SetBusy(false, L.F("查找残留时出错：{0}", ex.Message)); return; }
+            catch (OperationCanceledException) { KeepJobs(jobs); SetBusy(false, ""); LoadApps(); status.Text = jobs.Any(j => Gone(j.Item1)) ? L.T("已取消。要接着清除残留，请点「更多 → 继续清除留下的内容」。") : L.T("已取消"); return; }
+            catch (Exception ex) { KeepJobs(jobs); SetBusy(false, L.F("查找残留时出错：{0}", ex.Message)); return; }
             SetBusy(false, "");
 
             string name = jobs.Count == 1 ? jobs[0].Item1.Name : L.F("{0} 个程序", jobs.Count);
-            var cr = new ClearResult { Name = name, Apps = jobs.Count, RanOwn = !force && jobs.Any(j => !string.IsNullOrWhiteSpace(j.Item1.UninstallString)), Jobs = jobs.Select(j => j.Item2).ToList() };
+            var cr = new ClearResult { Name = name, Apps = jobs.Count(j => !KeyExists(j.Item1)), RanOwn = !force && jobs.Any(j => !string.IsNullOrWhiteSpace(j.Item1.UninstallString)), Jobs = jobs.Select(j => j.Item2).ToList() };
             cr.Left.AddRange(problems.Where(p => p.Key.Kind == AppKind.Store || KeyExists(p.Key) && !force).Select(p => new[] { p.Key.Name, p.Value }));
             foreach (var j in jobs) if (j.Item1.KeptDir != null && Directory.Exists(j.Item1.KeptDir)) { cr.Kept++; cr.KeptNames.Add(L.F("{0}（里面有游戏库，没有动）", j.Item1.KeptDir)); }
-            keptJobs = null;
+            if (keptJobs != null) { keptJobs = keptJobs.Where(k => !jobs.Any(j => j.Item1 == k.Item1)).ToList(); if (keptJobs.Count == 0) keptJobs = null; }
             if (found.Count == 0) { ShowResult(cr); LoadApps(); return; }
             List<LeftoverItem> sel;
             var core = jobs.Select(j => j.Item1).FirstOrDefault(a => a.Importance == 0);
@@ -940,9 +969,11 @@ namespace GeekCleaner
             {
                 while (f.ShowDialog(this) != DialogResult.OK)
                 {
-                    if (jobs.All(j => KeyExists(j.Item1))) { LoadApps(); return; }     // 程序还在列表里，随时可以再来
-                    if (Dlg.Choose(this, L.F("「{0}」还留着 {1} 项", name, found.Count), L.T("程序已经卸载，但这些内容还在电脑上。\n关闭软件前，可以从应用页的「更多 → 继续清除留下的内容」接着清除。"), false, L.T("先留着"), L.T("回到清单")) == 1) continue;
-                    keptJobs = jobs;
+                    var gone = jobs.Where(j => Gone(j.Item1)).ToList();
+                    if (gone.Count == 0) { LoadApps(); return; }     // 程序还在列表里，随时可以再来
+                    var goneNames = new HashSet<string>(gone.Select(j => j.Item1.Name));
+                    if (Dlg.Choose(this, L.F("「{0}」还留着 {1} 项", gone.Count == 1 ? gone[0].Item1.Name : L.F("{0} 个程序", gone.Count), found.Count(i => goneNames.Contains(i.Owner))), L.T("程序已经卸载，但这些内容还在电脑上。\n关闭软件前，可以从「卸载软件」的「更多 → 继续清除留下的内容」接着清除。"), false, L.T("先留着"), L.T("回到清单")) == 1) continue;
+                    KeepJobs(jobs);
                     LoadApps();
                     return;
                 }
@@ -977,6 +1008,8 @@ namespace GeekCleaner
             left = left.GroupBy(i => i.Display, StringComparer.OrdinalIgnoreCase).Select(g => g.First()).ToList();
             Remover.RememberPending(name, left);
             cr.Canceled = r.Canceled;
+            if (r.Canceled) KeepJobs(jobs);
+            else cr.Apps = Math.Max(cr.Apps, jobs.Count(j => !KeyExists(j.Item1)));
             if (r.Batch != null) cr.Batches.Add(r.Batch);
             cr.Left.AddRange(left.Select(i => new[] { i.Display, r.Reasons.ContainsKey(i.Display) ? r.Reasons[i.Display] : chosen.Contains(i.Display) ? L.T("清除后又出现了，可能有组件在恢复它；请重启后再清一次") : L.T("清除过程中新出现的，请再清除一次") }));
             // 复查扫不到、但清除时报告过问题的，也如实列出
@@ -1045,7 +1078,7 @@ namespace GeekCleaner
         void ShowResult(ClearResult r)
         {
             result = r;
-            if (r.DoneCount > 0 && !r.Counted) { r.Counted = true; StepDone("apps", Math.Max(1, r.Apps)); }
+            if (r.DoneCount > 0 && !r.Counted) { r.Counted = true; if (r.Apps > 0) StepDone("apps", r.Apps); }
             resHead.AccentColor = r.Left.Count > 0 || r.Canceled ? Theme.Warn : Theme.Accent;
             if (r.Canceled) resHead.Set(L.T("已中止，清除了"), L.F("{0} 项", r.DoneCount), L.F("「{0}」的其余内容没有改动。", r.Name));
             else if (r.Left.Count > 0) resHead.Set(L.T("还剩"), L.F("{0} 项", r.Left.Count), L.F("「{0}」已清除 {1} 项，剩下的见下面的原因。", r.Name, r.DoneCount));

@@ -72,7 +72,7 @@ namespace GeekCleaner
             startList.HeaderGetter = li => li.Tag as string;
             startList.SubGetter = li => { var it = li.Tag as StartupItem; return it == null ? null : (it.App != null && !it.Candidate && it.App.Name != it.Name ? it.Name + "  ·  " : "") + (it.Function.Length > 0 ? it.Function : it.Publisher.Length > 0 ? it.Publisher : it.Command); };
             startList.CheckGetter = li => { var it = li.Tag as StartupItem; return it != null && !it.Candidate && it.Enabled && !it.Missing; };
-            startList.CheckToggle = li => { var it = li.Tag as StartupItem; if (it != null) ToggleStart(it); };
+            startList.CheckToggle = li => { var it = li.Tag as StartupItem; if (it != null) BeginInvoke((Action)delegate { ToggleStart(it); }); };     // 等鼠标按下处理完再弹窗，否则列表会一直等松开、键盘失灵
             startList.IconGetter = li =>
             {
                 var it = li.Tag as StartupItem;
@@ -92,7 +92,7 @@ namespace GeekCleaner
                 if (it == null || isBusy) return;
                 status.Text = it.Command;
             };
-            startList.DoubleClick += delegate { var it = SelStart(); if (it != null) ToggleStart(it); };
+            startList.DoubleClick += delegate { var it = SelStart(); if (it != null) BeginInvoke((Action)delegate { ToggleStart(it); }); };     // 等鼠标按下处理完再弹窗，否则列表会一直等松开、键盘失灵
 
             startList.ContextMenuStrip = PopMenu(() => SelStart() != null,
                 L.T("打开或关闭开机启动"), (Action)delegate { ToggleStart(SelStart()); },
@@ -175,6 +175,13 @@ namespace GeekCleaner
             if (it.Missing) { status.Text = L.F("「{0}」要启动的程序已不存在，请用「删除失效项」。", it.Name); return; }
             if (it.IsService)
             {
+                // 可疑程序的后台服务：直接带去卸载，不让用户自己去 Windows 服务里找
+                AppEntry sus = it.App != null ? (it.App.Suspect != null ? it.App : null) : it.Hidden ? apps.FirstOrDefault(a => a.Suspect != null) : null;
+                if (sus != null)
+                {
+                    if (Dlg.Ask(this, L.F("「{0}」是可疑的后台服务", it.Name), it.App != null ? L.F("它属于「{0}」。卸载这个程序时会一起清除。", sus.Name) : L.F("电脑里有可疑程序「{0}」，这个服务可能和它有关。卸载时会找出并列出相关的服务。", sus.Name), L.T("去卸载"), false)) SelectApp(sus);
+                    return;
+                }
                 if (Dlg.Ask(this, L.T("在 Windows 服务里更改"), L.F("「{0}」是后台服务。直接关掉可能让它的程序不能用；不需要这个程序时，卸载会把服务一起移除。", it.Name), L.T("打开 Windows 服务"), false)) Open("services.msc");
                 return;
             }

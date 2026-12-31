@@ -13,16 +13,16 @@ namespace GeekCleaner
     /// <summary>文件类型分类。</summary>
     static class FileCats
     {
-        public const int Game = 7, System = 10, Other = 11, Unread = 12, Data = 13, Count = 14;
+        public const int Game = 7, System = 10, Other = 11, Unread = 12, Data = 13, Quar = 14, Count = 15;
         public static readonly string[] Names = {
             L.T("视频"), L.T("图片"), L.T("音频"), L.T("文档"), L.T("压缩包"), L.T("安装包"), L.T("程序"), L.T("游戏"), L.T("代码"), L.T("虚拟磁盘"),
-            "Windows", L.T("其他"), L.T("系统保留"), L.T("程序数据")
+            "Windows", L.T("其他"), L.T("系统保留"), L.T("程序数据"), L.T("恢复区")
         };
         public static readonly Color[] Colors = {
             Color.FromArgb(139, 124, 255), Color.FromArgb(56, 189, 248), Color.FromArgb(244, 114, 182), Color.FromArgb(61, 245, 196),
             Color.FromArgb(255, 190, 110), Color.FromArgb(255, 138, 101), Color.FromArgb(96, 165, 250), Color.FromArgb(250, 204, 21),
             Color.FromArgb(52, 211, 153), Color.FromArgb(255, 107, 129), Color.FromArgb(92, 108, 190), Color.FromArgb(142, 150, 176),
-            Color.FromArgb(84, 92, 116), Color.FromArgb(190, 148, 120)
+            Color.FromArgb(84, 92, 116), Color.FromArgb(190, 148, 120), Color.FromArgb(45, 160, 150)
         };
         static readonly Dictionary<string, int> map = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
 
@@ -260,24 +260,21 @@ namespace GeekCleaner
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
 
             // ---- 图例 ----
-            int lx = pr.Right + S(20), ly = top - S(2), rowH = S(21), lw = w - lx;
-            int shown = 0, room = order.Count <= 10 ? 10 : order.Contains(FileCats.Unread) ? 8 : 9;
-            long rest = 0;
+            int lx = pr.Right + S(20), ly = top - S(2), rowH = S(20), lw = w - lx;
+            int shown = 0;
             foreach (int i in order)
             {
-                if (shown >= room && order.Count > 10 && i != FileCats.Unread) { rest += st.CatSize[i]; continue; }
                 if (i != FileCats.Unread) Zone(g, new Rectangle(lx - S(6), ly + shown * rowH, lw + S(8), rowH), i);
                 LegendRow(g, lx, ly + shown * rowH, lw, rowH, FileCats.Colors[i], FileCats.Names[i], st.CatSize[i], total);
                 shown++;
             }
-            if (rest > 0) LegendRow(g, lx, ly + shown * rowH, lw, rowH, Theme.Border, L.T("更多类型"), rest, total);
 
             // ---- 文件新旧分布 ----
-            int ay = top + side + S(18);
+            int ay = Math.Max(top + side, ly + shown * rowH) + S(14);
             TextRenderer.DrawText(g, L.T("多久没改动"), Theme.UiBold, new Rectangle(S(2), ay, w, S(18)), Theme.Sub, fl);
             ay += S(24);
             var ages = st.AgeSize.Take(5).Concat(new[] { st.AgeSize[2] + st.AgeSize[3] + st.AgeSize[4] }).ToArray();
-            int lab = S(86), val = S(124), ah = S(26);
+            int lab = S(L.En ? 104 : 86), val = S(124), ah = S(26);
             for (int i = 0; i < 6; i++)
             {
                 int y = ay + i * ah;

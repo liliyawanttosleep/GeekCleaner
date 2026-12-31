@@ -15,7 +15,7 @@ Guidance for AI coding agents (and humans) picking up this project.
 - **C# 5 only.** The compiler is the one bundled with .NET Framework 4.x (`csc.exe` v4.0.30319). Not available: string interpolation (`$""`), `?.`, `nameof`, `out var`, expression-bodied members, auto-property initializers, pattern matching, tuples syntax, local functions, `catch when`. `async`/`await`, lambdas, LINQ and `Tuple.Create` are fine.
 - **No external packages.** Only assemblies in the default `csc.rsp` plus `System.IO.Compression.dll`.
 - **x64, WinForms, single exe.** UI is hand-built in code; there is no designer file.
-- **UI language is Simplified Chinese.** Source files are UTF-8; always compile with `/codepage:65001`.
+- **UI text is Simplified Chinese with an English translation.** Write every UI string as `L.T("中文")` or `L.F("中文 {0}", x)`, add the English to `src/en.txt`, then run `python tools/lang-check.py` (missing 0, stale 0). Colours come from `Theme` at paint time, so light and dark switch live. Source files are UTF-8; always compile with `/codepage:65001`.
 
 ## Safety rules for this codebase
 
@@ -37,6 +37,7 @@ This program deletes files and registry keys with administrator rights. Keep the
 - The force-delete helpers in `Force.cs` (take-ownership, ACL reset, process/service kill, reboot-delete) only ever run on paths the user ticked in a confirmation list.
 - **Startup items** (`StartupManager`): disabling never deletes the original entry; it writes `StartupApproved` (Run keys, Startup folders), `schtasks /DISABLE` (tasks) or `State = 1` (Store tasks). Only items added by GeekCleaner (`HKCU\Software\GeekCleaner\AddedStartup`) are removed on untick. Policy-locked Store tasks (State 3/4) are not touched. Deleting an invalid item backs it up first. Background services and drivers (`StartSource.Service`) are listed view-only: never change them from this page.
 - **Default apps** (`Assoc`): only do what Windows allows — create/reuse a ProgId, add it to `OpenWithProgids`, register Capabilities. **Never compute or write `UserChoice` / `UserChoiceLatest` hashes, never delete an existing user choice, never bypass UCPD.** When `Assoc.Set` returns `Assoc.NeedConfirm`, the UI opens the program's page in Windows Settings (`Assoc.SettingsUri`) and re-checks with `Assoc.Effective`. Report honestly which formats changed.
+- **Uninstall flow**: every way out of `DoUninstall` / `ClearLeft` must go through `KeepJobs`, so leftovers of programs that are already gone can still be cleared. Confirmations for permanent deletion default to Cancel (`Dlg.ChooseCareful`). Never open a dialog directly inside a list's mouse-down (`CheckToggle`): use `BeginInvoke`.
 - **After changing any of the above, run `--selftest` and make sure it reports `RESULT: ALL PASS`.**
 - **Do not run destructive paths against the developer's real machine while testing.** Use the read-only scans and the screenshot mode below.
 
@@ -78,6 +79,8 @@ Both outputs contain the machine's real program names and paths: **never commit 
 | `src/Ui.cs` | `PageHead`, `Dlg` (dark dialogs), `Canvas`, `KeyNavFilter` |
 | `src/Panels.cs` | `AppDetail` (detail card on the apps page), partial `MainForm`: quarantine page |
 | `src/MainForm.cs` | UI shell, apps page, uninstall flow, result page; `Program.Main`; `--shot`, `--selftest`, `--assoctest` (dev build only) |
+| `src/Lang.cs`, `src/en.txt` | `L` — translation lookup, plural fix-up; `Prefs` — saved settings; the English dictionary (embedded) |
+| `src/Settings.cs` | `GuideBar`, partial `MainForm`: settings page and page guides |
 | `src/Overview.cs` | `PcInfo`, `OverviewView`, partial `MainForm`: home page and the shared drive check |
 | `src/PageJunk.cs`, `src/PageDisk.cs` | partial `MainForm`: 清理 and 空间 pages |
 | `src/Organize.cs` | `Mover` (move + undo), `Sorter`, `DupFinder`, partial `MainForm`: 整理文件 page |
@@ -87,4 +90,5 @@ Both outputs contain the machine's real program names and paths: **never commit 
 | `src/LeftoverForm.cs` | confirmation dialog for leftovers, `ClearResult`, `ResultView` |
 | `src/SelfTest.cs` | `--selftest` (read-only) and `--assoctest` (writes test registry values; run outside the Claude app) |
 | `tools/IconGen.cs` | renders `Logo` into a multi-size `.ico` |
+| `tools/lang-check.py` | lists missing, unused or mismatched translations |
 | `tools/dev-build.bat` | non-elevated test build |

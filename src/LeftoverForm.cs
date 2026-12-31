@@ -88,6 +88,8 @@ namespace GeekCleaner
             var bCancel = new Btn(L.T("取消"), null, 0);
             int y = Theme.S(15);
             bAll.Location = new Point(Theme.S(24), y);
+            bAll.Visible = core == null;     // 不建议删的程序没有“推荐”，只能逐项勾
+            if (core != null) bAll.Width = -Theme.S(8);
             bNone.Location = new Point(bAll.Right + Theme.S(8), y);
             sum.AutoSize = true;
             sum.ForeColor = Theme.Sub;
@@ -108,6 +110,7 @@ namespace GeekCleaner
             {
                 Selected = items.Where(i => i.Checked).ToList();
                 if (Selected.Count == 0) return;
+                if (core != null && !Dlg.Ask(this, L.F("真的要清除「{0}」？", core.Split('\n')[0]), L.F("{0}。\n选中的 {1} 项清除后，相关功能可能不能用。{2} 天内可以恢复。", core.Split('\n')[1], Selected.Count, Quarantine.RetainDays), L.T("清除"), true)) return;
                 // 列表本身就是确认；只有量特别大时再问一次
                 long bytes = Selected.Where(i => i.Kind == LeftKind.Dir || i.Kind == LeftKind.File).Sum(i => Math.Max(0, i.Size));
                 if (bytes >= 50L << 30 && !Dlg.Ask(this, L.F("要清除的文件有 {0}，确定吗？", Util.FormatSize(bytes)),

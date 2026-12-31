@@ -246,10 +246,19 @@ namespace GeekCleaner
             UpdateJunkHead();
         }
 
+        /// <summary>首页说的是全部磁盘，从那里过来时取消磁盘筛选，数字才对得上。</summary>
+        void AllDrives()
+        {
+            if (scan == null || driveChips.All(c => c.Checked)) return;
+            foreach (Chip k in driveChips) { k.Checked = true; driveOn.Add((string)k.Tag); }
+            ScanChanged();
+        }
+
         /// <summary>从别的页面过来，直接看某一类。</summary>
         void OpenJunk(string name)
         {
             cleaned = null;     // 从首页进来看下一档：不再显示上一步的结论
+            AllDrives();
             Go(PJunk);
             UpdateJunkHead();
             var c = junk.FirstOrDefault(x => x.Name == name);
@@ -296,8 +305,8 @@ namespace GeekCleaner
         {
             if (scan == null) return;
             var safe = scan.Junk.Where(c => c.Level == 0 && c.Items.Count > 0).ToList();
-            int k = Dlg.Choose(this, L.F("清理 {0}？", OverviewView.Short(safe.Sum(c => c.Total))), CleanText(safe, i => true), false, L.T("看看有哪些"), L.T("取消"), L.T("清理"));
-            if (k == 0) { Go(PJunk); return; }
+            int k = Dlg.ChooseCareful(this, L.F("清理 {0}？", OverviewView.Short(safe.Sum(c => c.Total))), CleanText(safe, i => true), false, 1, L.T("看看有哪些"), L.T("取消"), L.T("清理"));
+            if (k == 0) { AllDrives(); Go(PJunk); return; }
             if (k != 2) return;
             Go(PJunk);
             var off = scan.Junk.SelectMany(c => c.Items).Where(i => i.Checked).ToList();
@@ -328,7 +337,7 @@ namespace GeekCleaner
             var vd = on.Where(i => JunkScanner.VDisk.Contains(Path.GetExtension(i.FsPath))).ToList();
             bool careful = vd.Count > 0 || on.Any(i => i.Level > 0 && !Recoverable(i));     // 红色只用于不能恢复、又需要先看一眼的内容
             string text = CleanText(junk, i => i.Checked) + (unsure > 0 ? L.F("\n\n其中 {0} 项无法判断是否重要，请确认你不再需要它们。", unsure) : "") + (vd.Count > 0 ? L.F("\n\n「{0}」是虚拟机磁盘，删除会丢失里面的全部内容。", NameOf(vd[0].FsPath)) : "");
-            if (Dlg.Ask(this, L.F("清理 {0}？", OverviewView.Short(on.Sum(i => i.Size))), text, L.T("清理"), careful)) RunClean(junk, null);
+            if (Dlg.ChooseCareful(this, L.F("清理 {0}？", OverviewView.Short(on.Sum(i => i.Size))), text, careful, on.All(Recoverable) && !careful ? 1 : 0, L.T("取消"), L.T("清理")) == 1) RunClean(junk, null);
         }
 
         async void RunClean(List<JunkCategory> list, List<JunkItem> restoreChecks)
@@ -338,6 +347,8 @@ namespace GeekCleaner
             // 清理会改写分类里的列表，所以交给它一份副本，回来后按“已经不在原处”的路径更新
             var copy = list.Select(c => c.On(null)).ToList();
             var size = copy.SelectMany(c => c.Items).Where(i => i.Checked).GroupBy(i => i.FsPath, StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => g.First().Size, StringComparer.OrdinalIgnoreCase);
+            var step = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);     // 清理前先记下每个文件属于首页的哪一步
+            foreach (var c in copy) foreach (var i in c.Items) if (i.Checked) step[i.FsPath] = c.Level == 0 ? "junk" : c.Level == 1 ? "look" : "mine";
             JunkResult r = null;
             string err = null;
             try { r = await Task.Run(() => JunkScanner.Clean(copy, Report, tk)); }
@@ -345,11 +356,12 @@ namespace GeekCleaner
             if (restoreChecks != null) foreach (var i in restoreChecks) i.Checked = true;
             SetBusy(false, "");
             if (r == null) { Dlg.Info(this, L.T("清理没有完成"), err); RunScan(); return; }
+            // 首页的步骤按实际清掉的内容记，不按清单里有哪些分类记
+            foreach (var g in r.Gone.Where(step.ContainsKey).GroupBy(p => step[p])) StepDone(g.Key, g.Sum(p => size[p]));
             Forget(r.Gone.Where(size.ContainsKey).Select(p => new KeyValuePair<string, long>(p, size[p])).ToList());
             cleaned = r;
             quarBytes += r.Quarantined;
             LoadQuarSys();
-            StepDone(restoreChecks != null ? "junk" : list.Any(c => c.Level == 1) ? "look" : list.Any(c => c.Level == 2) ? "mine" : "junk", r.Freed + r.Quarantined);
             ScanChanged();
             if (pageJunk.Visible) junkNext.Focus();
         }

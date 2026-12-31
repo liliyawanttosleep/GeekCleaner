@@ -231,7 +231,8 @@ namespace GeekCleaner
             else if (disk != null)
             {
                 n = suggestions.Count;
-                path = L.F("共 {0}，从最放心的开始", OverviewView.Short(suggestions.Sum(s => s.Size)));
+                long sure = suggestions.Where(s => s.Level < 2).Sum(s => s.Size), maybe = suggestions.Where(s => s.Level == 2).Sum(s => s.Size);
+                path = L.F("建议清理 {0}", OverviewView.Short(sure)) + (maybe > 0 ? L.F("；另有 {0} 要你自己判断", OverviewView.Short(maybe)) : "");
             }
             bool up = diskMode == 0 && node != null;
             diskUp.Visible = up;
@@ -361,9 +362,10 @@ namespace GeekCleaner
         {
             var sel = DiskSelFiles();
             var ok = sel.Where(Personal).ToList();
-            if (ok.Count == 0) { Dlg.Info(this, L.T("不能这样删除"), sel.Count == 0 ? L.T("文件夹里可能有程序正在用的内容，不能整个处理。双击进去，选择具体的文件。") : L.T("选中的文件属于系统、程序、游戏或代码项目。不需要的程序请到「卸载软件」里卸载。")); return; }
+            if (ok.Count == 0) { Dlg.Info(this, L.T("不能这样删除"), sel.Count == 0 ? L.T("文件夹里可能有程序正在用的内容，不能整个处理。双击进去，选择具体的文件。") : L.T("选中的文件属于系统、程序、游戏或代码项目。不需要的程序请到「卸载软件」里卸载，旧的 Windows 在「清理垃圾」里删。")); return; }
             string text = string.Join("\n", ok.Take(6).Select(f => L.F("· {0}　{1}", NameOf(f.Path), OverviewView.Short(f.Size))).ToArray()) + (ok.Count > 6 ? "\n· " + L.F("还有 {0} 个", ok.Count - 6) : "") +
                           (ok.Count < sel.Count ? "\n\n" + L.F("另有 {0} 个属于程序、游戏或代码项目，不会处理。", sel.Count - ok.Count) : "") + "\n\n" + L.F("{0} 天内可以恢复，之后自动删除并释放空间。", Quarantine.RetainDays);
+            if (ok.Any(f => f.Cat == 9)) text = L.T("里面有虚拟机磁盘：删除会丢失虚拟机里的全部内容。") + "\n\n" + text;
             if (!Dlg.Ask(this, L.F("把 {0} 个文件移到恢复区？", ok.Count), text, L.T("移到恢复区"), true)) return;
             Change(L.T("正在移动…"));
             var done = new List<KeyValuePair<string, long>>();

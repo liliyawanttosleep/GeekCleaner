@@ -174,8 +174,17 @@ namespace GeekCleaner
                 d.Shown += delegate { box.Focus(); };
                 d.ShowDialog(owner);
                 string s = box.Text.Trim().TrimEnd('.');
-                return d.result != 1 || s.Length == 0 || s.IndexOfAny(System.IO.Path.GetInvalidFileNameChars()) >= 0 ? null : s;
+                if (d.result != 1 || s.Length == 0) return null;
+                if (s.IndexOfAny(System.IO.Path.GetInvalidFileNameChars()) < 0) return s;
+                Info(owner, L.T("这个名字不能用"), L.T("文件夹名里不能有 \\ / : * ? \" < > | 这些符号。"));
+                return null;
             }
+        }
+
+        /// <summary>有内容会永久删除时用：默认停在“取消”，连按回车不会执行。</summary>
+        public static int ChooseCareful(IWin32Window owner, string title, string text, bool danger, int cancel, params string[] buttons)
+        {
+            using (var d = new Dlg(title, text, buttons, danger ? 2 : 1, cancel)) { d.ShowDialog(owner); return d.result; }
         }
 
         public static bool Ask(IWin32Window owner, string title, string text, string ok, bool danger) { return Choose(owner, title, text, danger, L.T("取消"), ok) == 1; }

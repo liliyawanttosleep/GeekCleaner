@@ -321,7 +321,7 @@ namespace GeekCleaner
                 string sorted = Path.Combine(dl, L.T("安装包"));     // 「整理文件」归好类的安装包
                 foreach (string p in new[] { "*.exe", "*.msi", "*.iso" }) AddContents(c, sorted, 24 * 60, p);
 
-                c = Cat(L.T("旧的 Windows"), L.T("删除后不能退回旧版本"), 2);
+                c = Cat(L.T("旧的 Windows"), L.T("电脑正常就可以删，删后不能退回旧版本"), 2);
                 c.NoQuarantine = true;
                 AddWhole(c, sysDrive + "Windows.old");
                 AddWhole(c, sysDrive + "$Windows.~BT");

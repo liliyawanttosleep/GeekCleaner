@@ -2,13 +2,15 @@
 
 [中文版](DEVLOG.zh-CN.md) · Keep both files in sync: every change gets the same entry in each.
 
-Last updated: 2026-12-31 · Version: 0.8
+Last updated: 2026-12-31 · Version: 0.9
 
 ---
 
 ## 1. What this is
 
-A Windows desktop tool, modelled on Geek Uninstaller, that (a) lists all installed programs, explains what each one does and how important it is, and removes programs together with their registry entries and leftover files; (b) identifies junk files and recommends what to clean; (c) analyses what occupies one or more disks and recommends cleanups; (d) manages startup items; (e) sets the default program for common file formats and links. One x64 WinForms executable, built with the C# 5 compiler that ships with Windows. UI in Simplified Chinese, dark theme, custom-drawn controls.
+A Windows desktop tool, modelled on Geek Uninstaller, that (a) lists all installed programs, explains what each one does and how important it is, and removes programs together with their registry entries and leftover files; (b) identifies junk files and recommends what to clean; (c) analyses what occupies one or more disks and recommends cleanups; (d) manages startup items; (e) sets the default program for common file formats and links. One x64 WinForms executable, built with the C# 5 compiler that ships with Windows. UI in Simplified Chinese and English, dark / light / follow system, custom-drawn controls.
+
+Page names in 0.9: Home (was Overview), Clean junk, Uninstall (was Applications), Disk space, Organize files, Startup, Default apps, Recovery (was Quarantine), Settings. The folder on disk is still `GeekCleaner.Quarantine`.
 
 ## 2. Current features
 
@@ -18,6 +20,16 @@ A Windows desktop tool, modelled on Geek Uninstaller, that (a) lists all install
 - "还能腾出更多": suspicious programs, long-unused programs, old videos that could move, junk categories that need a look, duplicates; each button opens the right page.
 - "这台电脑": system, CPU, memory, GPU, disk type and health. "设置": app count, startup, default browser, proxy, download folder, Storage Sense, power, antivirus; read-only, the button opens the page here or in Windows Settings.
 - Suspicious: IFEO hijacks, injection, WMI autostart, whatever listens on the system proxy port. Files with no known owner are listed as files (Windows' own and validly signed ones are not reported).
+
+### Steps on the home page (0.9)
+- "跟着做，腾出空间": suspicious program → clean junk → take a look → uninstall unused → move old videos → duplicates → loose files → large files → empty Recovery. Each step says how much is on C and D.
+- One forecast line per drive that has something to clean: free now, after the steps, after emptying Recovery.
+- Finished steps are ticked (`Steps` / `StepDone` / `StepBack`, kept in the settings for the day); undoing or restoring takes the tick back; "keep these" also counts as looked at (`keep-` prefix). After each task the main button returns to the home page.
+
+### Settings, language and theme (0.9, `Settings.cs`, `Lang.cs`, `en.txt`)
+- Theme (system / light / dark, immediate), language (system / 中文 / English) and text size (standard / large / extra large; both reopen the window), check drives at start, how long removed items are kept. Stored in `Data\settings.txt`.
+- The Chinese text is the translation key: every UI string is `L.T("…")` or `L.F("…{0}…", x)`, with the English in `src/en.txt` (one `中文 = English` per line, leading and trailing spaces written as `␣`). `L.Fix` handles singular and plural. Run `python tools/lang-check.py` after changes.
+- Each page shows a three-step guide the first time; F1 shows it again.
 
 ### Applications page
 - Sources: uninstall registry keys (HKLM 64-bit, HKLM `WOW6432Node`, HKCU), unregistered program folders (Program Files, `%LocalAppData%\Programs`, drive roots, `Games`, `SteamLibrary\steamapps\common`, … on every fixed drive), and Store apps via `Get-AppxPackage`. Vendor folders with no top-level exe are expanded into their sub-programs.
@@ -128,6 +140,8 @@ Keep this section honest when you update it.
 - **0.8 thorough removal (2026-12-31)**: in an isolated simulated PC (writes denied by default, private registry hive) with a harmless fake rogue: two processes restarting each other, 3 services (including an `svchost` DLL and a driver), 2 tasks, a CLSID, a context menu, a Task Manager hijack, browser policies, a shortcut URL, a proxy, hosts. The default selection removes 23 / 24 items (the proxy cannot be attributed); with everything ticked the rescan finds 0; restore brings back 24 / 24. Backup failure, cancel before start, cancel midway, running the program's own uninstaller first, and permanent erase behave as designed; 29 important files and the same company's legitimate program are unchanged.
 - Read-only tracing of 126 real programs on the development PC: no component wrongly attributed, 6 "possibly related", all unticked. `--selftest`: ALL PASS. One leftover scan went from 104 s to about 17 s (desktop two levels deep, bulk registry reads, parallel large branches).
 
+- **0.9 (2026-12-31)**: both halves of `--selftest` were rerun after the last code change, ALL PASS; the `junk` list was read again by category on the development machine, and only caches, temporary files, crash reports and old logs are ticked by default. Walked through on a simulated PC: canceling a batch uninstall and continuing with the leftovers, removing two sets of leftovers together, home page ticks after a restore, erasing several batches, undoing out of order, both warnings before force-removing a graphics driver, the English UI.
+
 **Not executed by the development agent:**
 - In 0.8: real service / driver deletion, removing and restoring root certificates and WMI entries, other users' registry, moving files at reboot and the re-check afterwards.
 - Any real uninstall, leftover deletion or registry deletion, and quarantine/restore on real leftovers (quarantine logic only ran on test folders).
@@ -166,6 +180,27 @@ Not commitments; pick as needed.
 - CSV export; startup-time impact of each startup item.
 
 ## 7. Changelog
+
+### 0.9 — Guided home page, settings and English UI, better space and organizer pages (2026-12-31)
+- New settings page, English UI, light theme and follow-system, three text sizes; the home page is now a step-by-step list; each page has a three-step guide.
+- Disk space: folders and files in one list by size; type and age filters combine; every type is listed; Recovery is its own category; a warning before removing virtual machine disks.
+- Organizer: send a file to another or a new folder; manual ticks survive a change of sort way; undoing out of order puts everything back; duplicates include small documents on the desktop, in Documents and in Downloads, with "keep one per group".
+- Recovery: erase several batches or empty all; file sizes are listed.
+- Thorough removal: offers force removal at once when the program's own uninstaller cannot open; programs marked "keep" start unticked and ask again before removal; suspicious background services lead from the startup page to the uninstall page.
+- **Two rounds with five testers** (UI only, simulated PC, different testers each round; roles: beginner, C drive full, rogue-software victim, messy files, English and design). Weighted medians: round one 84.0, round two **86.05** (0.8 scored 82.0).
+
+  | | Thorough removal | Data safety | Overview and planning | Clean look | Interaction | Sorting | Performance |
+  |---|---|---|---|---|---|---|---|
+  | 0.8 | 87 | 87 | 77 | 83 | 73 | 80 | 84 |
+  | 0.9 round one | 90 | 87 | 80 | 85 | 80 | 74 | 88 |
+  | 0.9 round two | 90 | 88 | 84 | 85 | 81 | 87 | 85 |
+
+- Fixed after round two (not scored again):
+  - **Serious**: canceling a batch uninstall dropped the leftovers of programs that were already uninstalled, with no way to continue. Canceling, closing the dialog, and stopping during scan or removal now all remember them (`KeepJobs`) and merge them with earlier ones.
+  - Erasing several selected Recovery batches only erased the first; confirmations for permanent deletion defaulted to the action, so pressing Enter twice ran it, and now default to Cancel.
+  - Home page ticks: cleaning from the clean page was recorded under the wrong step; "keep these" did nothing after a partial clean; the duplicates tick was lost on restart and stayed after a restore.
+  - Opening a dialog inside a list's mouse-down left the list waiting for the button release and the keyboard dead; the toggle now goes through `BeginInvoke`. Do the same for any dialog opened from `CheckToggle`.
+- Known small issues: GreenShot is sorted under media; a few leftovers (an updater's file in `Temp`, an empty task folder) are not found; checking again uses a lot of CPU; names of old Recovery batches do not follow the language.
 
 ### 0.8 — Thorough removal, overview, organizer, new UI (2026-12-31)
 - New `src/Traces.cs` and `src/Remove.cs`, see "Thorough removal". Deletion moved from `LeftoverScanner` to `Remover`.

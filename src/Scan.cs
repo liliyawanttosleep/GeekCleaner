@@ -445,7 +445,7 @@ namespace GeekCleaner
                 size += e.Size;
                 string ext = System.IO.Path.GetExtension(e.Name).ToLowerInvariant();
                 bool sys = j.Area == DiskStats.AWin || (j.Depth == 0 && (e.Attr & FileAttributes.System) != 0);
-                int cat = sys ? FileCats.System : j.Game ? FileCats.Game : FileCats.Of(ext.Length > 1 ? ext.Substring(1) : "");
+                int cat = pre.IndexOf("\\" + Quarantine.FolderName + "\\", StringComparison.OrdinalIgnoreCase) >= 0 ? FileCats.Quar : sys ? FileCats.System : j.Game ? FileCats.Game : FileCats.Of(ext.Length > 1 ? ext.Substring(1) : "");
                 int area = sys ? DiskStats.AWin : j.Area == DiskStats.AOther && FileCats.Personal(cat) ? DiskStats.AUser : j.Area;
                 int age = DiskStats.AgeOf((now - e.Modified).TotalDays);
                 st.CatSize[cat] += e.Size; st.CatCount[cat]++;

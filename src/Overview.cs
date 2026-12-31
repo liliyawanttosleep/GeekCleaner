@@ -244,7 +244,7 @@ namespace GeekCleaner
 
             int gap = S(40), lw = (int)((w - gap) * 0.54), rx = x + lw + gap, rw = w - lw - gap, ly = y, ry = y;
             ly = Section(g, L.T("跟着做，腾出空间"), x, ly);
-            if (PlanNote.Length > 0) { Txt(g, PlanNote, Theme.Ui, Theme.Sub, x, ly - S(6), lw, S(22)); ly += S(24); }
+            if (PlanNote.Length > 0) foreach (string note in PlanNote.Split('\n')) { Txt(g, note, Theme.Ui, Theme.Sub, x, ly - S(6), lw, S(22)); ly += S(22); }
             foreach (var r in Gain)
             {
                 Line(g, x, ly, lw);
@@ -376,6 +376,7 @@ namespace GeekCleaner
             long v;
             Steps().TryGetValue(key, out v);
             steps[key] = add < 0 ? (v > 0 ? v : -1) : Math.Max(0, v) + add;
+            if (add < 0) steps["keep-" + key] = 1;     // 清掉一部分后再点“都留着”，剩下的也算看过
             Prefs.Set("steps", DateTime.Now.ToString("yyyyMMdd") + string.Concat(steps.Select(k => "|" + k.Key + ":" + k.Value)));
         }
 
@@ -414,15 +415,15 @@ namespace GeekCleaner
         {
             return CommonDirs(info).Select(d => { try { return Sorter.Blocked(d) != null ? 0 : Sorter.Plan(d, 0, CancellationToken.None).Count; } catch { return 0; } }).ToArray();
         }
-        long quarBytes, quarSys;     // 恢复区总共、系统盘上占的
+        long quarBytes;     // 恢复区总共占用
+        Dictionary<string, long> quarOn = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);     // 每个磁盘上占的
 
-        /// <summary>系统盘上的恢复区占多少，在后台算，算完刷新首页。</summary>
+        /// <summary>恢复区在每个磁盘上占多少，在后台算，算完刷新首页。</summary>
         async void LoadQuarSys()
         {
-            string sys = SysRoot();
-            long v = await Task.Run(() => QuarOn(sys));
-            if (v == quarSys) return;
-            quarSys = v;
+            var v = await Task.Run(() => Util.FixedDrives().ToDictionary(d => d, d => QuarOn(d), StringComparer.OrdinalIgnoreCase));
+            if (v.Count == quarOn.Count && v.All(k => quarOn.ContainsKey(k.Key) && quarOn[k.Key] == k.Value)) return;
+            quarOn = v;
             UpdateHome();
         }
 
@@ -599,7 +600,7 @@ namespace GeekCleaner
                 if (r != null) l.Add(r);
             };
 
-            Func<string, bool> kept = k => { long v; return Steps().TryGetValue(k, out v) && v < 0; };     // 用户看过并决定都留着的
+            Func<string, bool> kept = k => Steps().ContainsKey("keep-" + k);     // 用户看过并决定都留着的
             long safe = SafeSize(null);
             add("junk", safe < (10L << 20) ? null : new OverRow { Title = L.T("清理垃圾文件"), Sub = L.T("缓存、临时文件和旧日志，删了不影响使用"), Value = OverviewView.Short(safe), Btn = L.T("清理"), Go = delegate { if (!isBusy) CleanSafe(); } });
 
@@ -614,7 +615,7 @@ namespace GeekCleaner
             add("move", mv.Count == 0 || to == null ? null : new OverRow { Title = L.F("把旧视频搬到 {0}", L.Drive(to)), Sub = L.F("{0} 个，半年以上没改动", mv.Count), Value = OverviewView.Short(mv.Sum(f => f.Size)), Btn = L.T("查看"), Go = delegate { OpenOrganizer(2); } });
 
             long dup = dups == null ? 0 : dups.Sum(d => d.Save);
-            add("dup", dups != null && dup == 0 ? null : new OverRow { Title = L.T("删掉重复的文件"), Sub = L.T("内容完全相同的，只留一份"), Value = dup > 0 ? OverviewView.Short(dup) : "", Btn = dup > 0 ? L.T("查看") : L.T("查找"), Go = delegate { OpenOrganizer(1); } });
+            add("dup", dups != null && dup == 0 || dups == null && Steps().ContainsKey("dup") ? null : new OverRow { Title = L.T("删掉重复的文件"), Sub = L.T("内容完全相同的，只留一份"), Value = dup > 0 ? OverviewView.Short(dup) : "", Btn = dup > 0 ? L.T("查看") : L.T("查找"), Go = delegate { OpenOrganizer(1); } });
 
             add("sort", loose.Sum() < 10 ? null : new OverRow { Title = L.T("整理散放的文件"), Sub = string.Join(L.Comma, new[] { L.T("桌面"), L.T("下载"), L.T("文档") }.Select((x, i) => loose[i] == 0 ? null : x + " " + L.F("{0} 个", loose[i])).Where(x => x != null).ToArray()), Btn = L.T("整理"), Go = delegate { int i = Array.IndexOf(loose, loose.Max()); PickCommon(i); OpenOrganizer(0); } });
 
@@ -622,7 +623,7 @@ namespace GeekCleaner
             add("mine", mine.Count == 0 || kept("mine") ? null : new OverRow { Title = L.T("大文件和备份，由你决定"), Sub = Where(r => mine.SelectMany(c => c.Items).Where(i => i.OnDrive(r)).Sum(i => i.Size)) + string.Join(L.Comma, mine.Take(3).Select(c => c.Name + " " + OverviewView.Short(c.Total)).ToArray()), Value = OverviewView.Short(mine.Sum(c => c.Total)), Btn = L.T("查看"), Go = delegate { OpenJunk(mine[0].Name); } });
 
             if (quarBytes >= 200L << 20)
-                l.Add(new OverRow { Num = (++n).ToString(), Title = L.T("清空恢复区"), Sub = L.T("电脑一切正常、不用找回时再做"), Value = OverviewView.Short(quarBytes), Btn = L.T("查看"), Go = delegate { Go(PQuar); } });
+                l.Add(new OverRow { Num = (++n).ToString(), Title = L.T("清空恢复区"), Sub = Where(r => quarOn.ContainsKey(r) ? quarOn[r] : 0) + L.T("电脑一切正常、不用找回时再做"), Value = OverviewView.Short(quarBytes), Btn = L.T("查看"), Go = delegate { Go(PQuar); } });
 
             if (kept("look")) look.Clear();
             // 每个有东西可清的磁盘：做完前几步大约能剩多少（恢复区到期或清空后才真正腾出）
@@ -631,15 +632,15 @@ namespace GeekCleaner
                 (to != null && !string.Equals(to, r, StringComparison.OrdinalIgnoreCase) ? mv.Where(f => f.Path.StartsWith(r, StringComparison.OrdinalIgnoreCase)).Sum(f => f.Size) : 0);
             // 系统盘始终排第一：大家最关心它；进恢复区的部分单独说，免得以为少了
             string sys = SysRoot();
-            Func<string, long> laterOn = r => look.SelectMany(c => c.Items).Where(i => i.OnDrive(r) && Recoverable(i)).Sum(i => i.Size) + (string.Equals(r, sys, StringComparison.OrdinalIgnoreCase) ? quarSys : 0);
-            var can = scan.Drives.Where(d => gainOn(d.Root) + laterOn(d.Root) >= 512L << 20).OrderBy(d => !string.Equals(d.Root, sys, StringComparison.OrdinalIgnoreCase)).ThenBy(d => (double)d.Free / Math.Max(1, d.Total)).FirstOrDefault();
-            if (can != null)
+            Func<string, long> laterOn = r => look.SelectMany(c => c.Items).Where(i => i.OnDrive(r) && Recoverable(i)).Sum(i => i.Size) + (quarOn.ContainsKey(r) ? quarOn[r] : 0);
+            var can = scan.Drives.Where(d => gainOn(d.Root) + laterOn(d.Root) >= 512L << 20).OrderBy(d => !string.Equals(d.Root, sys, StringComparison.OrdinalIgnoreCase)).ThenBy(d => (double)d.Free / Math.Max(1, d.Total)).Take(2).ToList();
+            foreach (var dr in can)
             {
-                long now = can.Free, later = laterOn(can.Root), then = now + gainOn(can.Root) - look.SelectMany(c => c.Items).Where(i => i.OnDrive(can.Root) && Recoverable(i)).Sum(i => i.Size);
-                try { now = new DriveInfo(can.Root).AvailableFreeSpace; then += now - can.Free; } catch { }
-                home.PlanNote = L.F("{0}现在剩 {1}，做完约 {2}{3}。", L.DriveCap(can.Root), OverviewView.Short(now), OverviewView.Short(then), later >= 512L << 20 ? L.F("，清空恢复区后约 {0}", OverviewView.Short(then + later)) : "");
+                long now = dr.Free, later = laterOn(dr.Root), then = now + gainOn(dr.Root) - look.SelectMany(c => c.Items).Where(i => i.OnDrive(dr.Root) && Recoverable(i)).Sum(i => i.Size);
+                try { now = new DriveInfo(dr.Root).AvailableFreeSpace; then += now - dr.Free; } catch { }
+                home.PlanNote += (home.PlanNote.Length > 0 ? "\n" : "") + L.F("{0}现在剩 {1}，做完约 {2}{3}。", L.DriveCap(dr.Root), OverviewView.Short(now), OverviewView.Short(then), later >= 512L << 20 ? L.F("，清空恢复区后约 {0}", OverviewView.Short(then + later)) : "");
             }
-            else if (n == 0) home.PlanNote = L.T("都做完了，磁盘很干净。");
+            if (can.Count == 0 && n == 0) home.PlanNote = L.T("都做完了，磁盘很干净。");
             return l;
         }
 
