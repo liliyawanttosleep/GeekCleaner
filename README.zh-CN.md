@@ -45,3 +45,7 @@ build.bat
 ## 给贡献者和 AI Agent
 
 请先读 [AGENTS.md](AGENTS.md)，再读开发日志：[中文](docs/DEVLOG.zh-CN.md) · [English](docs/DEVLOG.en.md)。里面记录了已经实现的内容、哪些验证过哪些没有、工具链的限制，以及后续可以做的方向。
+
+## 许可证
+
+[MIT](LICENSE)

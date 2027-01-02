@@ -45,3 +45,7 @@ Versions 0.5 and earlier have a serious bug: uninstalling a Steam game whose fil
 ## For contributors and AI agents
 
 Start with [AGENTS.md](AGENTS.md), then read the development log: [English](docs/DEVLOG.en.md) · [中文](docs/DEVLOG.zh-CN.md). It records what is built, what has and has not been verified, the constraints of the toolchain, and ideas for next steps.
+
+## License
+
+[MIT](LICENSE)

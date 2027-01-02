@@ -181,6 +181,9 @@ Not commitments; pick as needed.
 
 ## 7. Changelog
 
+### License (2027-01-02)
+- Added `LICENSE` (MIT). No change to the program.
+
 ### 0.9 — Guided home page, settings and English UI, better space and organizer pages (2026-12-31)
 - New settings page, English UI, light theme and follow-system, three text sizes; the home page is now a step-by-step list; each page has a three-step guide.
 - Disk space: folders and files in one list by size; type and age filters combine; every type is listed; Recovery is its own category; a warning before removing virtual machine disks.
